@@ -1,6 +1,10 @@
 from pathlib import Path
 
-from engenheiro.packets import PACKET_SIZES_2026, parse_packet, read_capture
+from engenheiro.packets import (
+    DAMAGE_STRUCT, LAP_STRUCT, PACKET_SIZES_2026, STATUS_STRUCT, TELEMETRY_STRUCT,
+    decode_car_damage, decode_car_status, decode_car_telemetry, decode_lap_data,
+    parse_packet, read_capture,
+)
 
 FIXTURE = Path(__file__).parent / "data" / "captura_10s.bin"
 
@@ -51,3 +55,49 @@ def test_unknown_packet_id_returns_none():
 
 def test_size_plus_one_returns_none():
     assert parse_packet(_first_packet() + b"\x00") is None
+
+
+def _first_body(packet_id):
+    """(header, corpo) do primeiro pacote com o id dado e session_time > 0."""
+    for _, data in read_capture(FIXTURE):
+        header, body = parse_packet(data)
+        if header.packet_id == packet_id and header.session_time > 0:
+            return header, body
+    raise AssertionError(f"sem pacote {packet_id}")
+
+
+def test_struct_sizes():
+    assert TELEMETRY_STRUCT.size == 59
+    assert LAP_STRUCT.size == 57
+    assert STATUS_STRUCT.size == 59
+    assert DAMAGE_STRUCT.size == 46
+
+
+def test_telemetry_ranges():
+    header, body = _first_body(6)
+    t = decode_car_telemetry(body, header.player_car_index)
+    assert 0 <= t.throttle <= 1
+    assert 0 <= t.brake <= 1
+    assert -1 <= t.gear <= 8
+    assert 0 < t.speed_kph < 400
+
+
+def test_lap_data_fields():
+    header, body = _first_body(2)
+    lap = decode_lap_data(body, header.player_car_index)
+    assert lap.lap_num == 1
+    assert 1 <= lap.position <= 24
+
+
+def test_status_constants():
+    header, body = _first_body(7)
+    s = decode_car_status(body, header.player_car_index)
+    assert s.fuel_capacity == 110.0
+    assert s.max_rpm == 13099
+
+
+def test_damage_wear_range():
+    header, body = _first_body(10)
+    d = decode_car_damage(body, header.player_car_index)
+    assert len(d.tyre_wear) == 4
+    assert all(0 <= w <= 100 for w in d.tyre_wear)
