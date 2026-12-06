@@ -74,6 +74,11 @@ class SpeechQueue:
     def clear(self) -> None:
         self._queued = None
 
+    @property
+    def queued(self) -> Callout | None:
+        """The callout waiting to be spoken (read-only), or None."""
+        return self._queued
+
     def push(self, callout: Callout, now: float) -> None:
         if callout.corner is not None and callout.corner in self._spoken_corners:
             return
