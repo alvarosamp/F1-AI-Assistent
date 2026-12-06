@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engenheiro"
+version = "0.1.0"
+description = "Engenheiro de corrida para o F1 25: decodifica telemetria UDP"
+requires-python = ">=3.11"
+dependencies = ["anthropic", "numpy"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
