@@ -167,4 +167,4 @@ def test_zero_lap_time_invalid():
 def test_key_ignores_fuel_and_pins_digest():
     assert reference_key(SESSION, SETUP) == reference_key(SESSION, replace(SETUP, fuel_load=99.0))
     assert reference_key(SESSION, SETUP) != reference_key(SESSION, replace(SETUP, front_wing=6))
-    assert reference_key(SESSION, SETUP) == (7, "DIGEST", "dry")
+    assert reference_key(SESSION, SETUP) == (7, "c0b561ba8c768ae5", "dry")
