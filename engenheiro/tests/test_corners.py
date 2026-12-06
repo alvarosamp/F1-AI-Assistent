@@ -86,11 +86,16 @@ def test_small_braking_is_not_a_corner():
     assert detect_corners(make_trace([(300, 380, 290, None)])) == []
 
 
+def nums(m):
+    return [(c.number, c.brake_start_m) for c in m.corners()]
+
+
 def test_stable_numbering_across_laps():
     m = CornerMap()
     m.update(make_trace(THREE))
-    m.update(make_trace([(310, 385, 82, None), (790, 880, 118, None),
-                         (1420, 1485, 62, None)]))
+    # lap 2: corner 2 missing -> others keep 1 and 3 (plain 1..n would give 1,2)
+    m.update(make_trace([(310, 385, 82, None), (1420, 1485, 62, None)]))
+    assert [c.number for c in m.corners()] == [1, 3]
     m.update(make_trace([(295, 380, 79, None), (805, 885, 121, None),
                          (1395, 1480, 58, None)]))
     cs = m.corners()
@@ -104,18 +109,46 @@ def test_invalid_trace_not_learned():
     assert m.corners() == []
 
 
-def test_count_change_renumbers_from_oldest():
+def test_extra_corner_gets_new_number_old_ones_stable():
     m = CornerMap()
     m.update(make_trace(THREE))
     four = [THREE[0], (550, 620, 100, None), THREE[1], THREE[2]]
     m.update(make_trace(four))
-    cs = m.corners()
-    assert [c.number for c in cs] == [1, 2, 3, 4]
-    assert [c.brake_start_m for c in cs] == [300, 550, 800, 1400]
-    # back to the oldest reference's count: its numbering is authoritative
+    assert nums(m) == [(1, 300), (4, 550), (2, 800), (3, 1400)]
+    # extra corner keeps its number next lap; ref numbers never change
+    m.update(make_trace(four))
+    assert nums(m) == [(1, 300), (4, 550), (2, 800), (3, 1400)]
     m.update(make_trace(THREE))
-    assert [c.number for c in m.corners()] == [1, 2, 3]
-    assert [c.brake_start_m for c in m.corners()] == [300, 800, 1400]
+    assert nums(m) == [(1, 300), (2, 800), (3, 1400)]
+
+
+def test_equal_count_displaced_corner_is_new():
+    m = CornerMap()
+    m.update(make_trace(THREE))
+    m.update(make_trace([THREE[0], (1000, 1080, 120, None), THREE[2]]))
+    assert nums(m) == [(1, 300), (4, 1000), (3, 1400)]
+
+
+def test_brake_zone_at_first_and_last_bin():
+    d = np.arange(N) * float(STEP_M)
+    v = np.full(N, 250.0)
+    br = np.zeros(N)
+    v[:10] = np.linspace(100, 250, 10)   # starts in a braking zone at index 0
+    v[:4] = [150, 120, 100, 100]
+    br[:4] = 1.0
+    v[-6:] = np.linspace(250, 100, 6)    # brake zone reaching the last bin
+    br[-6:] = 1.0
+    cs = detect_corners(LapTrace(d, v, br, np.zeros(N), 1, True))
+    assert [c.brake_start_m for c in cs][-1] == d[-6]
+    assert cs[0].brake_start_m == 0.0
+    assert len(corner_metrics(LapTrace(d, v, br, np.zeros(N), 1, True), cs)) == len(cs)
+
+
+def test_nan_trace_creates_no_nan_corner():
+    t = make_trace(THREE)
+    t.speed_kph[int(380 / STEP_M)] = np.nan
+    cs = detect_corners(t)
+    assert all(np.isfinite(c.min_speed_kph) for c in cs)
 
 
 def test_corner_metrics():

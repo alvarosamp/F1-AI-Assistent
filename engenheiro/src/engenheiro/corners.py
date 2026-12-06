@@ -80,6 +80,8 @@ def detect_corners(trace: LapTrace, brake_on: float = 0.30,
         a = e
         while a + 1 <= limit and v[a + 1] <= v[a]:
             a += 1
+        if not (np.isfinite(v[s]) and np.isfinite(v[a])):
+            continue
         if v[s] - v[a] < min_drop_kph:
             continue
         target = v[a] + EXIT_RECOVERY * (v[s] - v[a])
@@ -98,8 +100,8 @@ def corner_metrics(trace: LapTrace, corners: list[Corner]) -> dict[int, CornerMe
     the bins from brake_start to exit (v floored at 1 km/h)."""
     out: dict[int, CornerMetrics] = {}
     for c in corners:
-        lo = int(round(c.brake_start_m / STEP_M))
-        hi = int(round(c.exit_m / STEP_M))
+        lo = int(np.searchsorted(trace.distance_m, c.brake_start_m))
+        hi = int(np.searchsorted(trace.distance_m, c.exit_m))
         v = np.maximum(trace.speed_kph[lo:hi + 1], 1.0)
         t_ms = float(np.sum(STEP_M / (v / 3.6))) * 1000.0
         out[c.number] = CornerMetrics(c.number, c.brake_start_m,
@@ -108,18 +110,22 @@ def corner_metrics(trace: LapTrace, corners: list[Corner]) -> dict[int, CornerMe
 
 
 class CornerMap:
-    """Learns corners from valid laps.
+    """Learns corners from valid laps with stable numbers.
 
-    corners() returns the latest valid lap's corners. Numbering: the oldest
-    valid lap is the numbering authority. If the latest lap has the same
-    corner count as that reference, each corner takes the number of the
-    reference corner whose brake_start_m is within 60 m (unmatched -> fall back
-    to renumbering). If the count differs, corners are renumbered 1..n by
-    distance. In-memory only.
+    The reference set starts as the corners of the OLDEST valid lap (numbering
+    authority). On every update each detected corner is associated to the
+    reference corners by brake_start_m: nearest-first greedy, one-to-one,
+    within 60 m (same path whatever the count). Matched corners keep the
+    reference number. Unmatched corners get a NEW number (largest ever used
+    + 1, numbers are never reused) and are added to the reference set so they
+    keep that number in later laps. Reference corners absent from a lap are
+    simply missing from that lap's result. corners() returns the latest lap's
+    corners sorted by distance. In-memory only.
     """
 
     def __init__(self) -> None:
         self._ref: list[Corner] = []
+        self._max = 0
         self._latest: list[Corner] = []
 
     def update(self, trace: LapTrace) -> None:
@@ -129,19 +135,28 @@ class CornerMap:
         if not found:
             return
         if not self._ref:
-            self._ref = found
-        self._latest = self._number(found)
-
-    def _number(self, found: list[Corner]) -> list[Corner]:
-        if len(found) == len(self._ref):
-            nums = []
-            for c, r in zip(found, self._ref):
-                if abs(c.brake_start_m - r.brake_start_m) > MATCH_M:
-                    break
-                nums.append(r.number)
-            else:
-                return [replace(c, number=k) for c, k in zip(found, nums)]
-        return [replace(c, number=i + 1) for i, c in enumerate(found)]
+            self._ref = list(found)
+            self._max = len(found)
+            self._latest = list(found)
+            return
+        pairs = sorted(
+            (abs(c.brake_start_m - r.brake_start_m), i, j)
+            for i, c in enumerate(found) for j, r in enumerate(self._ref)
+            if abs(c.brake_start_m - r.brake_start_m) <= MATCH_M)
+        num: dict[int, int] = {}
+        used: set[int] = set()
+        for _, i, j in pairs:
+            if i not in num and j not in used:
+                num[i] = self._ref[j].number
+                used.add(j)
+        out = []
+        for i, c in enumerate(found):
+            if i not in num:
+                self._max += 1
+                num[i] = self._max
+                self._ref.append(replace(c, number=self._max))
+            out.append(replace(c, number=num[i]))
+        self._latest = sorted(out, key=lambda c: c.brake_start_m)
 
     def corners(self) -> list[Corner]:
         return list(self._latest)
