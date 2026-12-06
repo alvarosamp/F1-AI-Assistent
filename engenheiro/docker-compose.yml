@@ -1,0 +1,15 @@
+services:
+  engenheiro:
+    build: .
+    image: engenheiro-f1:latest
+    restart: unless-stopped
+    ports:
+      # Jogo envia telemetria para o IP do Mac, porta UDP 20777.
+      - "20777:20777/udp"
+      # Painel só no próprio Mac (não exposto na rede).
+      - "127.0.0.1:8765:8765"
+    environment:
+      # Chave da API vem do seu shell ou de um .env local (nunca na imagem).
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./out:/app/out

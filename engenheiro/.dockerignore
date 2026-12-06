@@ -1,0 +1,7 @@
+.venv/
+.pytest_cache/
+tests/
+out/
+**/__pycache__/
+**/*.pyc
+**/*.bin
