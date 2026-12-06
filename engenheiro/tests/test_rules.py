@@ -417,3 +417,61 @@ def test_earlier_run_without_throttle_recovery_is_ambiguous():
     assert _brake_point(lap_, C1) is None
     # Same, but throttle back to full between the runs: separate corner.
     assert _brake_point(runs_lap([(280, 285), (295, 380)]), C1) == 295.0
+
+
+def _engine_with_history(history):
+    store = ReferenceStore()
+    eng = RuleEngine(store)
+    eng.set_reference_key(KEY)
+    eng.on_state(tele(), status(), damage(), 0.0)
+    for t in history:
+        store.add(KEY, t)
+        eng.on_lap_closed(t, True)
+    return eng
+
+
+def test_brake_on_at_bs_released_then_rebraked_is_ambiguous():
+    # Brake on at bs (295-300), released, braked again from 310: the main
+    # braking is at 310, so 295 is not this corner's brake point.
+    cur = runs_lap([(295, 300), (310, 380)], time_ms=91000)
+    assert _brake_point(cur, C1) is None
+    assert _brake_point(runs_lap([(300, 300), (310, 380)]), C1) is None
+    eng = _engine_with_history(
+        [runs_lap([(305, 380)], time_ms=89000 + i) for i in range(4)])
+    c = eng.on_corner_exit(C1, cur, 10.0)
+    assert c is None or c.kind != "order"
+    assert eng.last_block_reason == "no brake point"
+
+
+def test_braking_after_the_apex_is_outside_the_window():
+    # A second run that starts after the apex (380 m) is not this corner's.
+    assert _brake_point(runs_lap([(295, 320), (385, 450)]), C1) == 295.0
+    # ...but a second run starting at the apex is inside the window: None.
+    assert _brake_point(runs_lap([(290, 320), (380, 400)]), C1) is None
+
+
+def test_lift_inside_one_braking_zone_is_ambiguous():
+    # Brake dips below BRAKE_ON for one 5 m bin, no throttle: two runs.
+    assert _brake_point(runs_lap([(290, 325), (335, 380)], throttle_between=0.0), C1) is None
+    assert _brake_point(runs_lap([(285, 290), (300, 380)], throttle_between=0.0), C1) is None
+    assert _brake_point(runs_lap([(305, 340), (350, 380)], throttle_between=0.0), C1) is None
+
+
+def test_brake_point_window_edges():
+    # Onset exactly at bs - 60 (off before it) is found; one bin earlier the
+    # run is already on when the window opens: no true onset -> None.
+    assert _brake_point(runs_lap([(240, 380)]), C1) == 240.0
+    assert _brake_point(runs_lap([(235, 380)]), C1) is None
+    # Onset at bs + 15 is found, bs + 20 is not.
+    assert _brake_point(runs_lap([(315, 380)]), C1) == 315.0
+    assert _brake_point(runs_lap([(320, 380)]), C1) is None
+    # Dab exactly at bs - 60 then onset after bs: two runs -> None. A dab just
+    # outside the window is ignored.
+    assert _brake_point(runs_lap([(240, 240), (305, 380)]), C1) is None
+    assert _brake_point(runs_lap([(235, 235), (305, 380)]), C1) == 305.0
+    # Trace that stops before the apex: cannot rule out a re-brake -> None.
+    t = runs_lap([(300, 380)])
+    k = int(370 // STEP_M) + 1
+    short = LapTrace(t.distance_m[:k], t.speed_kph[:k], t.brake[:k],
+                     t.throttle[:k], t.time_ms, True)
+    assert _brake_point(short, C1) is None

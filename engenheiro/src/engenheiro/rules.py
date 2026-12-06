@@ -59,42 +59,50 @@ class Callout:
 
 
 def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
-    """Onset of THIS corner's braking (brake >= BRAKE_ON), or None when it
-    cannot be told for sure (None means: no order). Window W = the
-    BRAKE_SEARCH_M (60 m) before corner.brake_start_m (bs).
+    """Onset of THIS corner's single brake application, or None when it
+    cannot be told for sure (None means: no order).
 
-    - Brake ON at bs: the onset of that same continuous run, which must lie
-      in W (else trail braking / braking far too early: None). Any earlier
-      braking in W must be a clearly separate run: throttle >= 0.9 at some
-      bin between it and this run (e.g. first corner of a chicane);
-      otherwise None.
-    - Brake OFF at bs: None if there is ANY braking in W (a dab before the
-      corner then a re-application is ambiguous); else the first onset in
-      (bs, bs + BRAKE_LATE_SEARCH_M]; else None.
+    W = [bs - BRAKE_SEARCH_M, apex_m], bs = corner.brake_start_m. Split the
+    braking (brake >= BRAKE_ON) inside W into contiguous runs.
+    - An earlier run is clearly separate (another corner, e.g. a chicane)
+      and is dropped only if: it ends before bs - BRAKE_SEPARATE_GAP_M,
+      throttle >= EXIT_THROTTLE at some bin between it and the next run, and
+      that next run is already on at bs (starts at or before bs).
+    - Exactly one run must then remain, with a true off->on onset (not on
+      at the window start, not at the trace start) in
+      [bs - BRAKE_SEARCH_M, bs + BRAKE_LATE_SEARCH_M]. Its onset is the
+      brake point. Two runs (dab then re-brake, lift and re-apply, release
+      and re-brake before the apex), no run, or a trace not reaching the
+      apex -> None.
     """
     d, b, th = trace.distance_m, trace.brake, trace.throttle
-    on = b >= cfg.BRAKE_ON
-    bs = corner.brake_start_m
+    bs, apex = corner.brake_start_m, corner.apex_m
     lo = bs - cfg.BRAKE_SEARCH_M
-    k = int(np.searchsorted(d, bs))
-    if k >= len(d):
+    if len(d) == 0 or d[-1] < apex:
         return None
-    if on[k]:
-        j = k
-        while j > 0 and on[j - 1]:
-            j -= 1
-        if j == 0 or d[j] < lo:
-            return None
-        earlier = np.flatnonzero(on[:j] & (d[:j] >= lo))
-        if len(earlier):
-            p = int(earlier[-1])
-            if not np.any(th[p + 1:j] >= EXIT_THROTTLE):
-                return None
-        return float(d[j])
-    if np.any(on & (d >= lo) & (d < bs)):
+    on = b >= cfg.BRAKE_ON
+    idx = np.flatnonzero((d >= lo) & (d <= apex))
+    runs: list[tuple[int, int]] = []  # (first, last) index of each run in W
+    for i in idx:
+        if on[i]:
+            if runs and runs[-1][1] == i - 1:
+                runs[-1] = (runs[-1][0], i)
+            else:
+                runs.append((i, i))
+    while len(runs) > 1:
+        (s0, e0), (s1, _) = runs[0], runs[1]
+        if d[e0] < bs - cfg.BRAKE_SEPARATE_GAP_M and d[s1] <= bs \
+                and np.any(th[e0 + 1:s1] >= EXIT_THROTTLE):
+            runs.pop(0)
+        else:
+            break
+    if len(runs) != 1:
         return None
-    after = np.flatnonzero(on & (d > bs) & (d <= bs + cfg.BRAKE_LATE_SEARCH_M))
-    return float(d[after[0]]) if len(after) else None
+    s = runs[0][0]
+    if s == 0 or on[s - 1]:
+        return None  # already braking when the window opens: no true onset
+    onset = float(d[s])
+    return onset if lo <= onset <= bs + cfg.BRAKE_LATE_SEARCH_M else None
 
 
 def _covers(trace: LapTrace, end_m: float) -> bool:
