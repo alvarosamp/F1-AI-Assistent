@@ -48,7 +48,11 @@ def parse_packet(data: bytes) -> tuple[Header, bytes] | None:
 
 
 def read_capture(path: str | Path) -> Iterator[tuple[float, bytes]]:
-    """Lê registros [float64 tempo][uint16 tamanho][bytes] de um arquivo .bin."""
+    """Lê registros [float64 tempo][uint16 tamanho][bytes] de um arquivo .bin.
+
+    Um registro final truncado (cabeçalho ou dados incompletos) é descartado
+    em silêncio: a leitura termina sem erro.
+    """
     with open(path, "rb") as f:
         while head := f.read(_RECORD.size):
             if len(head) < _RECORD.size:

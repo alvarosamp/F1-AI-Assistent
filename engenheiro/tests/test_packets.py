@@ -13,8 +13,10 @@ def test_all_fixture_packets_parse():
         header, _body = parsed
         assert header.packet_format == 2026
         assert header.game_year == 25
-        # eventos anteriores ao início da sessão (session_time == 0) vêm com índice 0
-        if header.session_time > 0:
+        # única exceção: eventos pré-sessão (id 3, session_time == 0) vêm com índice 0
+        if header.packet_id == 3 and header.session_time == 0:
+            assert header.player_car_index == 0
+        else:
             assert header.player_car_index == 10
         n += 1
     assert n > 0
@@ -28,10 +30,24 @@ def test_sizes_table():
     }
 
 
-def test_wrong_format_or_size_returns_none():
+def _first_packet():
     _, data = next(iter(read_capture(FIXTURE)))
-    wrong_format = b"\xe9\x07"[::-1][::-1]  # placeholder replaced below
+    return data
+
+
+def test_wrong_format_or_size_returns_none():
+    data = _first_packet()
     wrong_format = (2025).to_bytes(2, "little") + data[2:]
     assert parse_packet(wrong_format) is None
     assert parse_packet(data[:-1]) is None
     assert parse_packet(b"") is None
+
+
+def test_unknown_packet_id_returns_none():
+    data = bytearray(_first_packet())
+    data[6] = 99  # packet_id fica no byte 6 do cabeçalho
+    assert parse_packet(bytes(data)) is None
+
+
+def test_size_plus_one_returns_none():
+    assert parse_packet(_first_packet() + b"\x00") is None
