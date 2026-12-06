@@ -235,7 +235,7 @@ class Setup:
     brake_pressure: int
     brake_bias: int
     engine_braking: int
-    tyre_pressure: tuple[float, ...]
+    tyre_pressure: tuple[float, ...]  # wheel order RL, RR, FL, FR (F1 spec)
     ballast: int
     fuel_load: float
 
@@ -272,6 +272,7 @@ def decode_session_history(body: bytes) -> History:
     for i in range(min(num_laps, HIST_LAPS_MAX)):
         time_ms, *_, flags = HIST_LAP_STRUCT.unpack_from(
             body, HIST_HEADER_STRUCT.size + i * HIST_LAP_STRUCT.size)
+        # ASSUMPTION (unvalidated): flags & 1 == lap valid; confirm against captura_completa.bin
         laps.append(HistLap(time_ms, bool(flags & 1)))
     return History(car_idx, num_laps, laps)
 

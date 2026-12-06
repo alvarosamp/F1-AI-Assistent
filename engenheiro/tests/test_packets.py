@@ -1,6 +1,10 @@
 from pathlib import Path
 
+import pytest
+
 from engenheiro.packets import (
+    HIST_HEADER_STRUCT, HIST_LAP_STRUCT, SETUP_STRUCT, decode_event, decode_session,
+    decode_session_history, decode_setup,
     DAMAGE_STRUCT, LAP_STRUCT, PACKET_SIZES_2026, STATUS_STRUCT, TELEMETRY_STRUCT,
     decode_car_damage, decode_car_status, decode_car_telemetry, decode_lap_data,
     parse_packet, read_capture,
@@ -105,12 +109,6 @@ def test_damage_wear_range():
 
 # --- Task 3: sessão, setup, histórico, evento ----------------------------------
 
-import pytest
-
-from engenheiro.packets import (
-    SETUP_STRUCT, decode_event, decode_session, decode_session_history, decode_setup,
-)
-
 FULL = Path(__file__).parent / "data" / "captura_completa.bin"
 needs_full = pytest.mark.skipif(
     not FULL.exists(), reason="tests/data/captura_completa.bin ainda não fornecida"
@@ -122,6 +120,7 @@ def _bodies(packet_id, path=FIXTURE):
         parsed = parse_packet(data)
         if parsed and parsed[0].packet_id == packet_id:
             yield parsed
+
 
 def test_session_fields():
     header, body = next(_bodies(1))
@@ -162,3 +161,27 @@ def test_invalid_lap_seen():
         for h, body in _bodies(2, FULL)
     )
     assert seen
+
+
+def _hist_body(car_idx, laps):
+    """laps: lista de (time_ms, flags); num_laps = len(laps)."""
+    body = HIST_HEADER_STRUCT.pack(car_idx, len(laps), 0, 0, 0, 0, 0)
+    for time_ms, flags in laps:
+        body += HIST_LAP_STRUCT.pack(time_ms, 0, 0, 0, 0, 0, 0, flags)
+    return body
+
+
+def test_history_synthetic():
+    assert HIST_HEADER_STRUCT.size == 7 and HIST_LAP_STRUCT.size == 14
+    h = decode_session_history(_hist_body(5, [(90000, 1), (91000, 0), (92000, 3)]))
+    assert (h.car_idx, h.num_laps) == (5, 3)
+    assert [(lap.time_ms, lap.valid) for lap in h.laps] == [
+        (90000, True), (91000, False), (92000, True)]
+
+
+def test_history_num_laps_bounded():
+    body = _hist_body(0, [(80000 + i, 1) for i in range(100)])
+    body = bytes([body[0], 150]) + body[2:]  # num_laps > 100
+    h = decode_session_history(body)
+    assert h.num_laps == 150
+    assert len(h.laps) == 100
