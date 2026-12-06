@@ -433,3 +433,30 @@ def test_index_shows_callout_times_and_dedupes():
     html = INDEX.read_text(encoding="utf-8")
     assert "clock(c.spoken_wall || c.wall)" in html
     assert "ev.id <= S.lastId" in html and "clearTimeout(timer)" in html
+
+
+# --- fix round 2 ---------------------------------------------------------------
+def _hot_wheel(tyre, brake):
+    from types import SimpleNamespace
+    hub = StateHub()
+    eng = Engineer(FakeSpeaker(), publish=hub.publish, on_summary=None)
+    eng._publish_car(SimpleNamespace(tyre_surface=tyre, brake_temps=brake))
+    car, thr = hub.snapshot()["car"], hub.snapshot()["thresholds"]
+    return (car["wheels"][[i for i, t in enumerate(car["tyre_surface"]) if t > thr["tyre_max_c"]][0]],
+            car["wheels"][[i for i, b in enumerate(car["brake_temps"]) if b > thr["brake_max_c"]][0]])
+
+
+def test_car_wheel_labels_follow_packet_order():
+    assert _hot_wheel([200, 90, 90, 90], [5000, 1, 1, 1]) == ("RL", "RL")
+    assert _hot_wheel([90, 90, 90, 200], [1, 1, 1, 5000]) == ("FR", "FR")
+    assert _hot_wheel([90, 200, 90, 90], [1, 5000, 1, 1]) == ("RR", "RR")
+    assert _hot_wheel([90, 90, 200, 90], [1, 1, 5000, 1]) == ("FL", "FL")
+
+
+def test_state_exposes_thresholds_from_config():
+    from engenheiro import config
+    t = StateHub().snapshot()["thresholds"]
+    assert t == {"tyre_max_c": config.TYRE_SURFACE_MAX_C, "brake_max_c": config.BRAKE_TEMP_MAX_C,
+                 "fuel_warn_laps": config.FUEL_LAPS_WARN}
+    html = INDEX.read_text(encoding="utf-8")
+    assert "S.thr" in html and "= 105" not in html and "TYRE_MAX = 105" not in html

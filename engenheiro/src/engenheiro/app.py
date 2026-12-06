@@ -26,7 +26,7 @@ from .packets import (CarDamage, CarStatus, CarTelemetry, LapData, Session, Setu
                       decode_car_damage, decode_car_status, decode_car_telemetry,
                       decode_event, decode_lap_data, decode_session, decode_setup,
                       parse_packet)
-from .rules import Callout, RuleEngine
+from .rules import WHEELS, Callout, RuleEngine
 from .speech import SpeechQueue
 from .summary import build_payload, summarize
 
@@ -359,7 +359,7 @@ class Engineer:
         try:
             fuel = self.status.fuel_remaining_laps if self.status else None
             wear = list(self.damage.tyre_wear) if self.damage else None
-            self._publish({"type": "car", "fuel_remaining_laps": _num(fuel),
+            self._publish({"type": "car", "wheels": list(WHEELS), "fuel_remaining_laps": _num(fuel),
                            "tyre_wear": wear, "tyre_surface": list(tel.tyre_surface),
                            "brake_temps": list(tel.brake_temps)})
         except Exception as exc:

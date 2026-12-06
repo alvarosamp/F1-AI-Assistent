@@ -128,7 +128,7 @@ function applyState(st) {
   S.session = st.session; S.corners = st.corners || []; S.laps = st.laps || [];
   S.best = st.best_lap; S.callouts = st.callouts || []; S.telemetry = st.telemetry;
   S.stats = st.stats || {}; S.summary = st.summary;
-  S.lastSpoken = st.last_spoken; S.car = st.car; S.lastId = st.last_id || 0;
+  S.lastSpoken = st.last_spoken; S.car = st.car; S.thr = st.thresholds; S.lastId = st.last_id || 0;
   S.offset = st.server_time ? Date.now() - st.server_time * 1000 : 0;
   if (S.telemetry) { S.lastTel = Date.now(); addPoint(S.telemetry); }
   renderAll();
@@ -237,7 +237,7 @@ function renderStatic() {
   $("sumtxt").textContent = S.summary || "aguardando 5 voltas válidas";
 }
 
-var TYRE_MAX = 105, BRAKE_MAX = 1000, FUEL_WARN = 3, POS = ["TD", "TE", "DD", "DE"];
+var WHEELS_DEFAULT = ["RL", "RR", "FL", "FR"];
 function pill(box, label, val, unit, hot) {
   var p = el("div", "pill" + (hot ? " hot" : ""), label + ": " + (val === null || val === undefined ? "-" : Math.round(val) + unit));
   box.appendChild(p);
@@ -246,14 +246,16 @@ function renderCar() {
   var box = $("car"); clear(box);
   var c = S.car;
   if (!c) { box.appendChild(el("div", "pill", "sem dados do carro")); return; }
+  var th = S.thr || {}, TYRE_MAX = th.tyre_max_c, BRAKE_MAX = th.brake_max_c, FUEL_WARN = th.fuel_warn_laps;
+  var POS = c.wheels || WHEELS_DEFAULT;
   var f = typeof c.fuel_remaining_laps === "number" && c.fuel_remaining_laps >= 0 ? c.fuel_remaining_laps : null;
-  box.appendChild(el("div", "pill" + (f !== null && f < FUEL_WARN ? " hot" : ""),
+  box.appendChild(el("div", "pill" + (f !== null && typeof FUEL_WARN === "number" && f < FUEL_WARN ? " hot" : ""),
     "Combustível: " + (f === null ? "-" : f.toFixed(1) + " voltas")));
   for (var i = 0; i < 4; i++) {
     var w = c.tyre_wear && c.tyre_wear[i], ts = c.tyre_surface && c.tyre_surface[i], bt = c.brake_temps && c.brake_temps[i];
     pill(box, "Pneu " + POS[i] + " desgaste", w, "%", false);
-    pill(box, "Pneu " + POS[i] + " temp", ts, "°C", typeof ts === "number" && ts > TYRE_MAX);
-    pill(box, "Freio " + POS[i], bt, "°C", typeof bt === "number" && bt > BRAKE_MAX);
+    pill(box, "Pneu " + POS[i] + " temp", ts, "°C", typeof ts === "number" && typeof TYRE_MAX === "number" && ts > TYRE_MAX);
+    pill(box, "Freio " + POS[i], bt, "°C", typeof bt === "number" && typeof BRAKE_MAX === "number" && bt > BRAKE_MAX);
   }
 }
 function renderLive() {

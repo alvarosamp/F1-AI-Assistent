@@ -16,6 +16,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from . import config as cfg
 from urllib.parse import parse_qs, urlsplit
 
 RING_SIZE = 500
@@ -151,6 +152,9 @@ class StateHub:
                 "summary": self._summary,
                 "telemetry": self._telemetry,
                 "car": self._car,
+                "thresholds": {"tyre_max_c": cfg.TYRE_SURFACE_MAX_C,
+                               "brake_max_c": cfg.BRAKE_TEMP_MAX_C,
+                               "fuel_warn_laps": cfg.FUEL_LAPS_WARN},
                 "reference_key": self._ref_key,
                 "stats": self._stats,
                 "counters": {**self._counters, "by_type": dict(self._by_type)},
