@@ -101,3 +101,64 @@ def test_damage_wear_range():
     d = decode_car_damage(body, header.player_car_index)
     assert len(d.tyre_wear) == 4
     assert all(0 <= w <= 100 for w in d.tyre_wear)
+
+
+# --- Task 3: sessão, setup, histórico, evento ----------------------------------
+
+import pytest
+
+from engenheiro.packets import (
+    SETUP_STRUCT, decode_event, decode_session, decode_session_history, decode_setup,
+)
+
+FULL = Path(__file__).parent / "data" / "captura_completa.bin"
+needs_full = pytest.mark.skipif(
+    not FULL.exists(), reason="tests/data/captura_completa.bin ainda não fornecida"
+)
+
+
+def _bodies(packet_id, path=FIXTURE):
+    for _, data in read_capture(path):
+        parsed = parse_packet(data)
+        if parsed and parsed[0].packet_id == packet_id:
+            yield parsed
+
+def test_session_fields():
+    header, body = next(_bodies(1))
+    s = decode_session(body)
+    assert 3000 <= s.track_length_m <= 8000
+    assert s.track_id >= 0
+    assert s.game_paused is False
+
+
+def test_setup_sizes_and_ranges():
+    assert SETUP_STRUCT.size == 50
+    header, body = next(_bodies(5))
+    s = decode_setup(body, header.player_car_index)
+    assert 0 <= s.brake_pressure <= 100
+
+
+@needs_full
+def test_history_laps():
+    best = 0
+    for header, body in _bodies(11, FULL):
+        h = decode_session_history(body)
+        if h.car_idx == header.player_car_index:
+            best = max(best, h.num_laps)
+            for lap in h.laps:
+                assert lap.time_ms > 0
+    assert best >= 3
+
+
+def test_event_codes_include_SSTA():
+    codes = {decode_event(body) for _, body in _bodies(3)}
+    assert "SSTA" in codes
+
+
+@needs_full
+def test_invalid_lap_seen():
+    seen = any(
+        decode_lap_data(body, h.player_car_index).lap_invalid == 1
+        for h, body in _bodies(2, FULL)
+    )
+    assert seen

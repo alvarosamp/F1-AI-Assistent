@@ -192,3 +192,91 @@ def decode_car_status(body: bytes, car: int) -> CarStatus:
 def decode_car_damage(body: bytes, car: int) -> CarDamage:
     v = DAMAGE_STRUCT.unpack_from(body, _offset(DAMAGE_STRUCT, car))
     return CarDamage(v[0:4], v[4:8], v[8:12], v[12:16], v[16:])
+
+
+# --- Sessão, setup, histórico e evento -------------------------------------------
+# Offsets abaixo são do corpo (= offset no pacote - 29).
+
+SESSION_STRUCT = struct.Struct("<BbbBH")  # weather, track_temp, air_temp, total_laps, track_length
+SETUP_STRUCT = struct.Struct("<BBBBffffBBBBBBBBB4fBf")
+HIST_HEADER_STRUCT = struct.Struct("<BBBBBBB")  # car_idx, num_laps, num_stints, best lap/s1/s2/s3
+HIST_LAP_STRUCT = struct.Struct("<IHBHBHBB")
+HIST_LAPS_MAX = 100
+
+
+@dataclass
+class Session:
+    weather: int
+    track_temp: int
+    air_temp: int
+    total_laps: int
+    track_length_m: int
+    session_type: int
+    track_id: int
+    game_paused: bool
+
+
+@dataclass
+class Setup:
+    front_wing: int
+    rear_wing: int
+    on_throttle: int
+    off_throttle: int
+    front_camber: float
+    rear_camber: float
+    front_toe: float
+    rear_toe: float
+    front_suspension: int
+    rear_suspension: int
+    front_anti_roll_bar: int
+    rear_anti_roll_bar: int
+    front_ride_height: int
+    rear_ride_height: int
+    brake_pressure: int
+    brake_bias: int
+    engine_braking: int
+    tyre_pressure: tuple[float, ...]
+    ballast: int
+    fuel_load: float
+
+
+@dataclass
+class HistLap:
+    time_ms: int
+    valid: bool
+
+
+@dataclass
+class History:
+    car_idx: int
+    num_laps: int
+    laps: list[HistLap]
+
+
+def decode_session(body: bytes) -> Session:
+    weather, track_temp, air_temp, total_laps, track_length = SESSION_STRUCT.unpack_from(body, 0)
+    session_type, track_id = struct.unpack_from("<Bb", body, 6)  # pacote @35, @36
+    (paused,) = struct.unpack_from("<B", body, 14)  # pacote @43
+    return Session(weather, track_temp, air_temp, total_laps, track_length,
+                   session_type, track_id, bool(paused))
+
+
+def decode_setup(body: bytes, car: int) -> Setup:
+    v = SETUP_STRUCT.unpack_from(body, _offset(SETUP_STRUCT, car))
+    return Setup(*v[:14], v[14], v[15], v[16], v[17:21], v[21], v[22])
+
+
+def decode_session_history(body: bytes) -> History:
+    car_idx, num_laps = HIST_HEADER_STRUCT.unpack_from(body, 0)[:2]
+    laps = []
+    for i in range(min(num_laps, HIST_LAPS_MAX)):
+        time_ms, *_, flags = HIST_LAP_STRUCT.unpack_from(
+            body, HIST_HEADER_STRUCT.size + i * HIST_LAP_STRUCT.size)
+        laps.append(HistLap(time_ms, bool(flags & 1)))
+    return History(car_idx, num_laps, laps)
+
+
+def decode_event(body: bytes) -> str:
+    if len(body) < 4:
+        raise IndexError(len(body))
+    return body[:4].decode("ascii", errors="replace")
