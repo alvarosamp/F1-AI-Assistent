@@ -122,6 +122,9 @@ class SpeechQueue:
         self.speaker.speak(q.text)
 
 
+SAY_TIMEOUT_S = 3.0  # synthesis runs inside the UDP loop: never block long
+
+
 class MacSpeaker:
     def __init__(self, voice: str = "Luciana", cache_dir: Path = Path.home() / ".cache" / "engenheiro" / "voice"):
         self.voice = voice
@@ -139,12 +142,12 @@ class MacSpeaker:
                 try:
                     subprocess.run(
                         ["say", "-v", self.voice, "-o", str(tmp), "--", text],
-                        check=True)
+                        check=True, timeout=SAY_TIMEOUT_S)
                     os.replace(tmp, path)
                 finally:
                     tmp.unlink(missing_ok=True)
             self._proc = subprocess.Popen(["afplay", str(path)])
-        except (OSError, subprocess.CalledProcessError) as exc:
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             log.warning("voice failed: %s", exc)
 
     def is_busy(self) -> bool:

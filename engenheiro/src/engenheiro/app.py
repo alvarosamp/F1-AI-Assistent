@@ -379,6 +379,8 @@ class Engineer:
         self.telemetry = tel
         lap, s, st = self.lap, self.session, self.setup
         in_corner = False
+        if lap is not None:
+            self.engine.set_lap_state(lap.pit_status, lap.lap_invalid)
         if lap is not None and s is not None and st is not None and self.key is not None:
             closed = self.recorder.feed(tel, lap, s, st)
             if closed is not None:
@@ -386,7 +388,7 @@ class Engineer:
             in_corner = self._track(now, tel, lap)
         self._emit(self.engine.on_state(tel, None, None, now), now)
         paused = s is not None and s.game_paused
-        if not paused and not in_corner:  # never speak inside a corner
+        if not paused and not in_corner and tel.brake <= 0.05:  # never speak inside a corner / braking
             self._pending = self.queue.queued
             self.queue.tick(now)
             self._pending = None
@@ -473,8 +475,21 @@ class Engineer:
                 log.info("order dropped (orders disabled): %s", c.text)
                 self._publish({**ev, "dropped": "orders_disabled"})
                 continue
+            if c.kind == "state" and not self._state_ok():
+                self._discarded(c, "hard_driving")  # drop (re-armed), never queued
+                continue
             self._publish(ev)
             self.queue.push(c, now)
+
+    def _state_ok(self) -> bool:
+        """Before any corner map exists in_corner is unknowable: only let state
+        phrases through on a clear straight (full throttle, no steering/brake)."""
+        if self.corner_map.corners():
+            return True
+        t = self.telemetry
+        if t is None:
+            return False
+        return t.throttle >= 0.9 and abs(t.steer) < 0.1 and t.brake == 0
 
     def _discarded(self, callout: Callout, reason: str) -> None:
         """A queued callout was dropped unspoken: a state warning is re-armed

@@ -176,6 +176,7 @@ class RuleEngine:
         self._laps_closed = 0
         self._invalid_run = 0
         self._red_flag = False
+        self._lap_dirty = False  # in-progress lap is a pit/out/in-lap or invalid
         self._damage: CarDamage | None = None
         self._armed: dict[tuple, bool] = {}
         self._last_fire: dict[tuple, float] = {}
@@ -191,6 +192,9 @@ class RuleEngine:
         if key != self._key:
             self._key = key
             self._reset_history()
+
+    def set_lap_state(self, pit_status: int, lap_invalid: int) -> None:
+        self._lap_dirty = bool(pit_status != 0 or lap_invalid)
 
     def on_event(self, code: str) -> None:
         if code == "RDFL":
@@ -211,6 +215,8 @@ class RuleEngine:
     def on_corner_exit(self, corner: Corner, current_lap: LapTrace,
                        now: float) -> Callout | None:
         self.last_block_reason = None
+        if self._lap_dirty:
+            return None  # pit / out / in-lap or invalid lap: no corner callouts
         if self._key is None or self._store.valid_count(self._key) < cfg.ORDER_MIN_PROOF_LAPS:
             return None  # still learning this track/setup: silent about corners
         best = self._store.best(self._key)
@@ -249,6 +255,8 @@ class RuleEngine:
         se = abs(de) / cfg.MIN_EXIT_DELTA_KPH if abs(de) >= cfg.MIN_EXIT_DELTA_KPH else 0.0
         if sb == 0.0 and se == 0.0:
             return None
+        if abs(db) > cfg.MAX_DESCRIBE_BRAKE_DELTA_M:
+            return None  # implausible: likely a wrong brake point (window edge)
         if sb >= se:
             word = "tarde" if db > 0 else "cedo"
             text = f"Curva {corner.number}: freou {round(abs(db))} m {word}."
@@ -309,6 +317,8 @@ class RuleEngine:
         return len(proof) >= cfg.ORDER_MIN_PROOF_LAPS and min(later) < others_best
 
     def _block_reason(self) -> str | None:
+        if self._lap_dirty:
+            return "lap in progress not clean"
         if self._red_flag:
             return "red flag"
         if self._invalid_run >= 2:

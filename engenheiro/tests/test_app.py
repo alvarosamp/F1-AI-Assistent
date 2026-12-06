@@ -34,9 +34,10 @@ def packet(pid: int, body: bytes = b"", uid: int = UID, t: float = 1.0) -> bytes
     return (head + body).ljust(size, b"\0")
 
 
-def telemetry_pkt(speed=200, throttle=1.0, brake=0.0, surface=90) -> bytes:
+def telemetry_pkt(speed=200, throttle=1.0, brake=0.0, surface=90, steer=0.0) -> bytes:
     vals = list(TELEMETRY_STRUCT.unpack(bytes(TELEMETRY_STRUCT.size)))
     vals[0], vals[1], vals[3] = int(speed), float(throttle), float(brake)
+    vals[2] = float(steer)
     vals[14:18] = [surface] * 4
     return packet(6, TELEMETRY_STRUCT.pack(*vals))
 
@@ -633,3 +634,26 @@ def test_errors_logged_with_traceback_once_then_rate_limited(tmp_path, monkeypat
 
 def test_cli_help_says_references_are_in_memory_only():
     assert "memória" in build_parser().format_help()
+
+
+# --- final review ---------------------------------------------------------------------
+def test_state_phrase_held_without_corner_map_unless_straight(tmp_path):
+    for kw, expect in (({}, True), ({"steer": 0.5}, False), ({"throttle": 0.5}, False),
+                       ({"brake": 0.3}, False)):
+        eng, sp = make_engineer(tmp_path)
+        c = Clock()
+        start(eng, c)
+        assert not eng.corner_map.corners()
+        eng.handle(c(), lap_pkt(1, 100.0))
+        eng.handle(c(), telemetry_pkt(surface=120, **kw))
+        assert bool(sp.spoken) is expect, kw
+
+
+def test_no_phrase_started_while_braking(tmp_path):
+    eng, sp = make_engineer(tmp_path)
+    c = Clock()
+    start(eng, c)
+    eng.queue.push(Callout("state", "Pneu FL quente.", None, 1, 0.0), 0.0)
+    eng.handle(c(), lap_pkt(1, 100.0))
+    eng.handle(c(), telemetry_pkt(brake=0.2))
+    assert sp.spoken == []

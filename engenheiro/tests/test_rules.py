@@ -570,3 +570,26 @@ def test_state_rearm_fires_again_after_cooldown():
     [c2] = eng.on_state(hot, None, None, now=20.5)
     assert c2.text == c.text
     assert eng.on_state(hot, None, None, now=50.0) == []     # disarmed again
+
+
+def test_no_corner_callout_on_pit_or_invalid_lap():
+    for pit, inv in ((1, 0), (0, 1)):
+        _, eng = engine_with(PROOF)
+        eng.set_lap_state(pit, inv)
+        assert exit_now(eng, bp=308) is None
+        eng.set_lap_state(0, 0)
+        assert exit_now(eng, bp=308) is not None
+
+
+def test_no_order_block_reason_on_dirty_lap():
+    _, eng = engine_with(PROOF)
+    eng.set_lap_state(1, 0)
+    assert eng._block_reason() is not None
+
+
+def test_describe_suppressed_for_implausible_brake_delta():
+    store, eng = engine_with(PROOF)
+    best, cur = store.best(KEY), lap(300)
+    assert eng._describe(C1, cur, best, 330.0, 300.0, 1.0) is not None  # 30 m
+    assert eng._describe(C1, cur, best, 331.0, 300.0, 1.0) is None  # 31 m
+    assert eng._describe(C1, cur, best, 260.0, 300.0, 1.0) is None  # 40 m early

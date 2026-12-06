@@ -230,3 +230,15 @@ def test_on_discard_reports_every_unspoken_drop():
                      ("uma duas tres quatro cinco seis sete oito nove dez", "too_long"),
                      ("d", "stale"), ("f", "spoken_corner")]
     assert sp.spoken == ["e"]
+
+
+def test_mac_speaker_say_timeout_does_not_raise(tmp_path, monkeypatch):
+    def run(argv, **kw):
+        assert kw.get("timeout")
+        Path(argv[argv.index("-o") + 1]).write_bytes(b"partial")
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    sp = _mac(tmp_path, monkeypatch, run)
+    sp.speak("Oi")
+    assert list(tmp_path.iterdir()) == []
+    assert not sp.is_busy()

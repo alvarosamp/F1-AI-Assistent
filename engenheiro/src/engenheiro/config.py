@@ -27,3 +27,7 @@ BRAKE_STRUCTURE_MATCH_M = 10  # dropped earlier runs must match across compared 
 # (an asymmetric-chicane window-edge case in the order proof is parked).
 # Enable with `python -m engenheiro live --orders`.
 ORDERS_ENABLED = False
+
+# _describe never reports a brake-point delta larger than this (m): beyond it the
+# brake point is almost surely a wrong window-edge detection.
+MAX_DESCRIBE_BRAKE_DELTA_M = 30
