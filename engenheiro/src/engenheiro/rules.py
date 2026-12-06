@@ -28,7 +28,7 @@ Whenever an order is suppressed, last_block_reason says why (for logging).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
@@ -59,6 +59,9 @@ class Callout:
     corner: int | None
     priority: int  # lower number = more urgent
     created_at: float
+    # State callouts: the warning's key, for RuleEngine.rearm() when the
+    # callout is discarded unspoken. None for corner callouts.
+    key: tuple | None = field(default=None, compare=False)
 
 
 def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
@@ -165,8 +168,10 @@ def _fmt(x: float) -> str:
 
 
 class RuleEngine:
-    def __init__(self, store: ReferenceStore) -> None:
+    def __init__(self, store: ReferenceStore, orders_enabled: bool = True) -> None:
         self._store = store
+        # False: never build an order; the corner gets a describe instead.
+        self.orders_enabled = orders_enabled
         self._key: tuple | None = None
         self._laps_closed = 0
         self._invalid_run = 0
@@ -222,11 +227,15 @@ class RuleEngine:
         consistent = _same_structure([cur_s, ref_s] + [s for _, _, s in hist])
         if not consistent:
             cur_bp = ref_bp = None
-        req = self._order_request(corner, current_lap, cur_bp, ref_bp,
-                                  [(t, bp) for t, bp, _ in hist], consistent)
+        if self.orders_enabled:
+            req = self._order_request(corner, current_lap, cur_bp, ref_bp,
+                                      [(t, bp) for t, bp, _ in hist], consistent)
+        else:
+            req = None
+            self.last_block_reason = "orders disabled"
         if req is not None:
             self._last_order_lap[corner.number] = self._laps_closed
-            return Callout("order", f"Na sua melhor, você freou aqui. Freie {req} m mais tarde.",
+            return Callout("order", f"Melhor volta: freie {req} m mais tarde.",
                            corner.number, PRIORITY_ORDER, now)
         return self._describe(corner, current_lap, best, cur_bp, ref_bp, now)
 
@@ -241,8 +250,8 @@ class RuleEngine:
         if sb == 0.0 and se == 0.0:
             return None
         if sb >= se:
-            word = "mais tarde" if db > 0 else "mais cedo"
-            text = f"Curva {corner.number}: freou {round(abs(db))} m {word} que seu melhor."
+            word = "tarde" if db > 0 else "cedo"
+            text = f"Curva {corner.number}: freou {round(abs(db))} m {word}."
         else:
             word = "acima" if de > 0 else "abaixo"
             text = f"Saída da {corner.number}: {round(abs(de))} km/h {word}."
@@ -352,4 +361,9 @@ class RuleEngine:
             return  # stays armed: fires after the cool-down if still over
         self._armed[key] = False
         self._last_fire[key] = now
-        out.append(Callout("state", text, None, PRIORITY_STATE, now))
+        out.append(Callout("state", text, None, PRIORITY_STATE, now, key=key))
+
+    def rearm(self, key: tuple) -> None:
+        """A state warning was discarded unspoken: let it fire again (after
+        STATE_COOLDOWN_S from its last firing) while still over the limit."""
+        self._armed[key] = True

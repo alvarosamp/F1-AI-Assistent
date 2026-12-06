@@ -135,7 +135,7 @@ def test_replay_fixture_fast_no_crash(tmp_path):
     assert eng.stats["packets"] > 1000
     # first lap: silent about corners
     assert not [e for e in events if e["type"] == "callout" and e["corner"] is not None]
-    assert not [t for t in sp.spoken if t.startswith(("Curva", "Saída", "Na sua"))]
+    assert not [t for t in sp.spoken if t.startswith(("Curva", "Saída", "Melhor volta"))]
     assert eng.snapshot()["track_id"] == 3
 
 
@@ -556,3 +556,80 @@ def test_cli_replay_main_runs_fixture(tmp_path, capsys, monkeypatch):
     rc = app.main(["replay", str(FIXTURE), "--no-voice", "--out", str(tmp_path / "o")])
     assert rc == 0
     assert "pacotes" in capsys.readouterr().out
+
+
+# --- fix round 1 ------------------------------------------------------------------
+def test_state_warning_dropped_in_corner_is_spoken_after_it(tmp_path):
+    """Tyres go hot at 310 m inside the 300-420 m corner and stay hot; the
+    warning goes stale there but is re-armed and spoken later, outside."""
+    sp = SpySpeaker()
+    eng, _ = make_engineer(tmp_path, speaker=sp)
+    c = Clock()
+    start(eng, c)
+    for lap in (1, 2, 3):
+        drive_lap(eng, c, lap)
+    corners = eng.corner_map.corners()
+    tr = make_trace([(300.0, 400.0, 100.0, None)])
+    for i, d in enumerate(tr.distance_m):
+        hot = 120 if d >= 310 else 90
+        eng.handle(c(0.2), lap_pkt(4, float(d)))
+        eng.handle(c(0.2), telemetry_pkt(tr.speed_kph[i], tr.throttle[i], tr.brake[i],
+                                         surface=hot))
+    hot_spoken = [(t, d) for t, d in zip(sp.spoken, sp.at) if t.startswith("Pneu")]
+    assert len(hot_spoken) == 4  # every wheel eventually
+    for _, d in hot_spoken:
+        assert not any(k.brake_start_m <= d < k.exit_m for k in corners)
+    assert eng.stats["discarded"] > 0
+
+
+def test_orders_off_gives_describe_where_an_order_would_be(tmp_path):
+    for orders, kind, text in ((False, "describe", "Curva 1: freou 20 m cedo."),
+                               (True, "order", "Melhor volta: freie 5 m mais tarde.")):
+        events = []
+        eng, sp = make_engineer(tmp_path, publish=events.append, orders_enabled=orders)
+        c = Clock()
+        start(eng, c)
+        for lap in (1, 2, 3):
+            drive_lap(eng, c, lap)
+        drive_lap(eng, c, 4, brake_start=280.0)
+        assert eng.engine.orders_enabled is orders
+        assert sp.spoken == [text]
+        assert [e["kind"] for e in events if e["type"] == "callout" and e["spoken"]] == [kind]
+
+
+def test_key_change_mid_lap_taints_lap_in_progress(tmp_path):
+    events = []
+    eng, _ = make_engineer(tmp_path, publish=events.append)
+    c = Clock()
+    start(eng, c)
+    tr = make_trace([(300.0, 400.0, 100.0, None)])
+    for i, d in enumerate(tr.distance_m):
+        if d == 1000.0:
+            eng.handle(c(), setup_pkt(front_wing=31))
+        eng.handle(c(), lap_pkt(1, float(d)))
+        eng.handle(c(), telemetry_pkt(tr.speed_kph[i], tr.throttle[i], tr.brake[i]))
+    first_sample(eng, c, 2)
+    drive_lap(eng, c, 2)
+    first_sample(eng, c, 3)
+    laps = [e for e in events if e["type"] == "lap"]
+    assert [(e["lap_num"], e["valid"]) for e in laps] == [(1, False), (2, True)]
+
+
+def test_errors_logged_with_traceback_once_then_rate_limited(tmp_path, monkeypatch, caplog):
+    import logging
+    eng, _ = make_engineer(tmp_path)
+
+    def boom(*a, **k):
+        raise ValueError("bad")
+
+    monkeypatch.setattr(app, "decode_car_telemetry", boom)
+    with caplog.at_level(logging.WARNING, logger="engenheiro.app"):
+        for i in range(5):
+            eng.handle(1.0 + i, telemetry_pkt())
+    recs = [r for r in caplog.records if r.name == "engenheiro.app"]
+    assert len(recs) == 1 and recs[0].exc_info is not None
+    assert eng.stats["errors"] == 5
+
+
+def test_cli_help_says_references_are_in_memory_only():
+    assert "memória" in build_parser().format_help()

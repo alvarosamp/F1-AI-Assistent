@@ -43,6 +43,11 @@ class LapRecorder:
         self._heavy = 0
         self._bad = False
 
+    def mark_dirty(self) -> None:
+        """Taint the lap in progress (e.g. setup/track key changed mid-lap):
+        it closes as invalid and never enters learning."""
+        self._dirty = True
+
     def on_event(self, code: str) -> None:
         if code == "FLBK":
             # _lap_num is kept: the next record tells us which lap we rewound to.

@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
@@ -60,8 +61,13 @@ def shorten(text: str, max_words: int) -> str | None:
 
 
 class SpeechQueue:
-    def __init__(self, speaker: Speaker, max_age_s: float = 3.0, max_words: int = 8):
+    def __init__(self, speaker: Speaker, max_age_s: float = 3.0, max_words: int = 8,
+                 on_discard: Callable[[Callout, str], None] | None = None):
+        """on_discard(callout, reason) is called for every callout dropped
+        unspoken: "spoken_corner", "too_long", "lower_priority", "replaced",
+        "cleared" or "stale"."""
         self.speaker = speaker
+        self.on_discard = on_discard
         self.max_age_s = max_age_s
         self.max_words = max_words
         self._queued: Callout | None = None
@@ -71,8 +77,14 @@ class SpeechQueue:
         """Forget which corners were spoken (one phrase per corner per lap)."""
         self._spoken_corners.clear()
 
+    def _discard(self, callout: Callout, reason: str) -> None:
+        if self.on_discard is not None:
+            self.on_discard(callout, reason)
+
     def clear(self) -> None:
-        self._queued = None
+        q, self._queued = self._queued, None
+        if q is not None:
+            self._discard(q, "cleared")
 
     @property
     def queued(self) -> Callout | None:
@@ -81,15 +93,21 @@ class SpeechQueue:
 
     def push(self, callout: Callout, now: float) -> None:
         if callout.corner is not None and callout.corner in self._spoken_corners:
+            self._discard(callout, "spoken_corner")
             return
         short = shorten(callout.text, self.max_words)
         if short is None:
-            return  # cannot be said in time: dropped
+            self._discard(callout, "too_long")  # cannot be said in time
+            return
         if short != callout.text:
             callout = replace(callout, text=short)
         q = self._queued
         if q is None or callout.priority <= q.priority:
             self._queued = callout
+            if q is not None:
+                self._discard(q, "replaced")
+        else:
+            self._discard(callout, "lower_priority")
 
     def tick(self, now: float) -> None:
         q = self._queued
@@ -97,6 +115,7 @@ class SpeechQueue:
             return
         self._queued = None
         if now - q.created_at > self.max_age_s:
+            self._discard(q, "stale")
             return
         if q.corner is not None:
             self._spoken_corners.add(q.corner)

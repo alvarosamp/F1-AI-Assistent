@@ -92,7 +92,7 @@ def test_silent_until_three_valid_laps():
 def test_describe_text_with_delta():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=310, now=12.5)
-    assert c == Callout("describe", "Curva 1: freou 10 m mais tarde que seu melhor.",
+    assert c == Callout("describe", "Curva 1: freou 10 m tarde.",
                         1, 3, 12.5)
     assert exit_now(eng, exit_v=195).text == "Saída da 1: 5 km/h abaixo."
     assert exit_now(eng, exit_v=207).text == "Saída da 1: 7 km/h acima."
@@ -104,14 +104,14 @@ def test_describe_text_with_delta():
     eng.on_event("RDFL")
     c = exit_now(eng, bp=285)
     assert c.kind == "describe"
-    assert c.text == "Curva 1: freou 15 m mais cedo que seu melhor."
+    assert c.text == "Curva 1: freou 15 m cedo."
 
 
 def test_order_requires_proof_and_is_capped_at_5m():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=280)  # 20 m early -> 30% = 6 m -> capped at 5 m
     assert c.kind == "order"
-    assert c.text == "Na sua melhor, você freou aqui. Freie 5 m mais tarde."
+    assert c.text == "Melhor volta: freie 5 m mais tarde."
     # Later braking that was SLOWER (deeper minimum) is no proof.
     slow = [lap(300, vmin=40, time_ms=90000), lap(300, vmin=40, time_ms=90100),
             lap(300, vmin=40, time_ms=90200)]
@@ -125,13 +125,13 @@ def test_no_order_when_fewer_than_three_proof_laps():
     _, eng = engine_with(laps)
     c = exit_now(eng, bp=280)
     assert c.kind == "describe"
-    assert c.text == "Curva 1: freou 20 m mais cedo que seu melhor."
+    assert c.text == "Curva 1: freou 20 m cedo."
 
 
 def test_order_text_cites_best_lap():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=290, now=33.0)  # 10 m early -> 3 m
-    assert c == Callout("order", "Na sua melhor, você freou aqui. Freie 3 m mais tarde.",
+    assert c == Callout("order", "Melhor volta: freie 3 m mais tarde.",
                         1, 2, 33.0)
 
 
@@ -185,7 +185,7 @@ def test_no_order_when_already_later_than_best():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=310)
     assert c.kind == "describe"
-    assert c.text == "Curva 1: freou 10 m mais tarde que seu melhor."
+    assert c.text == "Curva 1: freou 10 m tarde."
 
 
 def test_no_order_after_two_consecutive_invalid_laps():
@@ -274,7 +274,7 @@ def test_late_braking_but_slower_gives_no_order_with_real_corner_map():
     for vmin in (65, 70):  # later braking overshoots: slower over the same stretch
         c = real_map_engine(vmin)
         assert c is not None and c.kind == "describe"
-        assert c.text == "Curva 1: freou 20 m mais cedo que seu melhor."
+        assert c.text == "Curva 1: freou 20 m cedo."
         # Map corner from a 280 m lap: the 300 m laps brake > 15 m after the
         # map's brake_start, so their brake point is unknown -> still no order.
         c = real_map_engine(vmin, early_bp=280)
@@ -284,13 +284,13 @@ def test_late_braking_but_slower_gives_no_order_with_real_corner_map():
 def test_late_braking_and_faster_gives_order_with_real_corner_map():
     c = real_map_engine(80)
     assert c.kind == "order"
-    assert c.text == "Na sua melhor, você freou aqui. Freie 5 m mais tarde."
+    assert c.text == "Melhor volta: freie 5 m mais tarde."
 
 
 def test_order_request_rounds_down():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=295)  # 5 m gap -> 1.5 -> 1 m (never above 30%)
-    assert c.text == "Na sua melhor, você freou aqui. Freie 1 m mais tarde."
+    assert c.text == "Melhor volta: freie 1 m mais tarde."
 
 
 def test_no_brake_onset_when_already_braking_at_window_start():
@@ -498,7 +498,7 @@ def test_symmetric_chicane_still_orders_with_proof():
         [runs_lap([(255, 265), (300, 380)], time_ms=89000 + i) for i in range(4)])
     c = eng.on_corner_exit(C1, runs_lap([(250, 260), (290, 380)], time_ms=91000), 10.0)
     assert c is not None and c.kind == "order"
-    assert c.text == "Na sua melhor, você freou aqui. Freie 3 m mais tarde."
+    assert c.text == "Melhor volta: freie 3 m mais tarde."
 
 
 def test_nan_brake_inside_window_is_unknown():
@@ -512,3 +512,61 @@ def test_nan_brake_inside_window_is_unknown():
     t = runs_lap([(200, 380)])
     t.brake[int(235 // STEP_M)] = np.nan
     assert _brake_point(t, C1) is None
+
+
+# --- Task 9 fix round 1: speakable texts, orders-off describe, state rearm ----
+def test_every_template_is_spoken_in_full():
+    import re
+    from engenheiro.speech import FakeSpeaker, SpeechQueue
+    _, eng = engine_with(PROOF)
+    _, off = engine_with(PROOF)
+    off.orders_enabled = False
+    texts = {
+        "brake late": exit_now(eng, bp=310).text,
+        "brake early": exit_now(off, bp=280).text,
+        "exit below": exit_now(eng, exit_v=195).text,
+        "exit above": exit_now(eng, exit_v=207).text,
+        "order": exit_now(eng, bp=280).text,
+    }
+    hot = RuleEngine(ReferenceStore()).on_state(
+        tele(surface=(90, 90, 110, 90), brakes=(500, 500, 1100, 500)),
+        status(fuel_laps=2.5), None, now=1.0)
+    for c in hot:
+        texts[c.text.split()[0]] = c.text
+    assert texts["brake late"] == "Curva 1: freou 10 m tarde."
+    assert texts["brake early"] == "Curva 1: freou 20 m cedo."
+    assert texts["order"] == "Melhor volta: freie 5 m mais tarde."
+    assert {"Pneu", "Freio", "Combustível"} <= set(texts)
+    for name, text in texts.items():
+        sp = FakeSpeaker()
+        q = SpeechQueue(sp)
+        q.push(Callout("describe", text, None, 3, 0.0), 0.0)
+        q.tick(0.1)
+        assert sp.spoken == [text], name
+        assert re.search(r"\d", sp.spoken[0]), name
+    assert "melhor" in texts["order"].lower()
+
+
+def test_orders_disabled_engine_describes_instead():
+    _, eng = engine_with(PROOF)
+    eng.orders_enabled = False
+    c = exit_now(eng, bp=280)
+    assert c.kind == "describe" and c.text == "Curva 1: freou 20 m cedo."
+    assert eng.last_block_reason == "orders disabled"
+    assert eng._last_order_lap == {}
+    eng.orders_enabled = True
+    assert exit_now(eng, bp=280).kind == "order"
+    assert RuleEngine(ReferenceStore()).orders_enabled is True
+
+
+def test_state_rearm_fires_again_after_cooldown():
+    eng = RuleEngine(ReferenceStore())
+    hot = tele(surface=(90, 90, 110, 90))
+    [c] = eng.on_state(hot, None, None, now=0.0)
+    assert c.key == ("tyre", 2) and c.kind == "state"
+    assert eng.on_state(hot, None, None, now=1.0) == []      # same episode
+    eng.rearm(c.key)
+    assert eng.on_state(hot, None, None, now=5.0) == []      # cool-down
+    [c2] = eng.on_state(hot, None, None, now=20.5)
+    assert c2.text == c.text
+    assert eng.on_state(hot, None, None, now=50.0) == []     # disarmed again

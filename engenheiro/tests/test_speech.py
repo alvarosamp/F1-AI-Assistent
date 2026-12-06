@@ -209,3 +209,24 @@ def test_corner_can_be_repushed_after_stale_drop():
     q.push(co(t=5.0, corner=3), now=5.0)
     q.tick(now=5.1)
     assert sp.spoken == ["Freia mais tarde"]
+
+
+def test_on_discard_reports_every_unspoken_drop():
+    from engenheiro.speech import SpeechQueue as Q
+    drops = []
+    sp = FakeSpeaker()
+    q = Q(sp, on_discard=lambda c, r: drops.append((c.text, r)))
+    q.push(co("a", corner=1, prio=3), now=0.0)
+    q.push(co("b", corner=2, prio=1), now=0.0)            # replaces a
+    q.push(co("c", corner=3, prio=3), now=0.0)            # lower priority than b
+    q.clear()                                            # b cleared
+    q.push(co("uma duas tres quatro cinco seis sete oito nove dez", corner=4), now=0.0)
+    q.push(co("d", corner=5), now=0.0)
+    q.tick(10.0)                                         # d stale
+    q.push(co("e", corner=6, t=10.0), now=10.0)
+    q.tick(10.1)                                         # e spoken
+    q.push(co("f", corner=6, t=10.2), now=10.2)                  # corner 6 already spoken
+    assert drops == [("a", "replaced"), ("c", "lower_priority"), ("b", "cleared"),
+                     ("uma duas tres quatro cinco seis sete oito nove dez", "too_long"),
+                     ("d", "stale"), ("f", "spoken_corner")]
+    assert sp.spoken == ["e"]

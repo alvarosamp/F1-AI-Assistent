@@ -11,6 +11,7 @@ import argparse
 import logging
 import math
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,7 @@ WORKER_JOIN_S = 30.0
 
 ID_SESSION, ID_LAP, ID_EVENT, ID_SETUP = 1, 2, 3, 5
 ID_TELEMETRY, ID_STATUS, ID_DAMAGE, ID_HISTORY = 6, 7, 10, 11
+ERROR_LOG_EVERY_S = 5.0     # repeated errors of one type: at most one log line per 5 s
 
 
 class PrintSpeaker:
@@ -110,22 +112,22 @@ class Engineer:
                  publish: Callable[[dict], None] | None = None,
                  on_summary: Callable[[str], None] | None = print,
                  on_spoken: Callable[[str], None] | None = None) -> None:
-        self.orders_enabled = orders_enabled
         self.out_dir = Path(out_dir)
         self._client = client
         self._publish_cb = publish
         self._on_summary = on_summary
         self._on_spoken = on_spoken
-        self.queue = SpeechQueue(_SpeakerTap(speaker, self._spoken))
+        self.queue = SpeechQueue(_SpeakerTap(speaker, self._spoken),
+                                 on_discard=self._discarded)
         self.store = ReferenceStore()
-        self.engine = RuleEngine(self.store)
+        self.engine = RuleEngine(self.store, orders_enabled=orders_enabled)
         self._corner_maps: dict[int, CornerMap] = {}
         self.recorder = LapRecorder()
         self._tracker = _LapTracker()
         self.stats: dict[str, int] = {
             "packets": 0, "unknown": 0, "ignored": 0, "errors": 0, "gaps": 0,
             "pauses": 0, "flashbacks": 0, "laps": 0, "valid_laps": 0,
-            "callouts": 0, "spoken": 0, "orders_dropped": 0, "summaries": 0,
+            "callouts": 0, "spoken": 0, "discarded": 0, "orders_dropped": 0, "summaries": 0,
             "publish_errors": 0,
         }
         self.key: tuple | None = None
@@ -147,6 +149,15 @@ class Engineer:
         self._last_stats_pub = -math.inf
         self._now = 0.0
         self._workers: list[threading.Thread] = []
+        self._err_log: dict[tuple[str, str], tuple[float, int]] = {}
+
+    @property
+    def orders_enabled(self) -> bool:
+        return self.engine.orders_enabled
+
+    @orders_enabled.setter
+    def orders_enabled(self, value: bool) -> None:
+        self.engine.orders_enabled = value
 
     # --- public API ----------------------------------------------------------
     @property
@@ -157,16 +168,18 @@ class Engineer:
     def handle(self, now: float, data: bytes) -> None:
         self.stats["packets"] += 1
         self._now = now
+        where = "parse"
         try:
             parsed = parse_packet(data)
             if parsed is None:
                 self.stats["unknown"] += 1
                 return
             header, body = parsed
+            where = f"packet {header.packet_id}"
             self._route(now, header, body)
         except Exception as exc:  # one bad packet never kills the loop
             self.stats["errors"] += 1
-            log.warning("packet failed (%s: %s)", type(exc).__name__, exc)
+            self._log_error(where, exc)
 
     def tick(self, now: float) -> None:
         """Socket timeout: detect a telemetry gap even without packets."""
@@ -174,7 +187,7 @@ class Engineer:
             self._check_gap(now)
         except Exception as exc:
             self.stats["errors"] += 1
-            log.warning("tick failed (%s)", type(exc).__name__)
+            self._log_error("tick", exc)
 
     def snapshot(self) -> dict:
         s, t, lap = self.session, self.telemetry, self.lap
@@ -282,11 +295,31 @@ class Engineer:
                            "session_type": s.session_type, "weather": s.weather,
                            "paused": bool(s.game_paused)})
 
+    def _log_error(self, where: str, exc: Exception) -> None:
+        """Traceback the first time an exception type shows up in a handler;
+        repeats are counted and logged at most once per ERROR_LOG_EVERY_S."""
+        k = (where, type(exc).__name__)
+        wall = time.monotonic()
+        last = self._err_log.get(k)
+        if last is None:
+            self._err_log[k] = (wall, 0)
+            log.exception("%s failed (%s)", where, type(exc).__name__)
+            return
+        t, suppressed = last
+        if wall - t >= ERROR_LOG_EVERY_S:
+            self._err_log[k] = (wall, 0)
+            log.warning("%s failed again (%s: %s), %d similar suppressed",
+                        where, type(exc).__name__, exc, suppressed)
+        else:
+            self._err_log[k] = (t, suppressed + 1)
+
     def _update_key(self) -> None:
         if self.session is None or self.setup is None:
             return
         key = reference_key(self.session, self.setup)
         if key != self.key:
+            if self.key is not None:
+                self.recorder.mark_dirty()  # lap in progress mixes two keys
             self.key = key
             self.engine.set_reference_key(key)
             self._laps = []
@@ -400,6 +433,13 @@ class Engineer:
             self._publish(ev)
             self.queue.push(c, now)
 
+    def _discarded(self, callout: Callout, reason: str) -> None:
+        """A queued callout was dropped unspoken: a state warning is re-armed
+        so it can fire again (after its cool-down) while still over the limit."""
+        self.stats["discarded"] += 1
+        if callout.kind == "state" and callout.key is not None:
+            self.engine.rearm(callout.key)
+
     def _spoken(self, text: str) -> None:
         self.stats["spoken"] += 1
         c = self._pending
@@ -468,8 +508,10 @@ class Engineer:
 
 # --- CLI ------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="engenheiro",
-                                description="Engenheiro de corrida para o F1 25")
+    p = argparse.ArgumentParser(
+        prog="engenheiro", description="Engenheiro de corrida para o F1 25",
+        epilog="Nota: as referências (melhores voltas, mapa de curvas) ficam só na "
+               "memória e não são salvas entre execuções.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp):
