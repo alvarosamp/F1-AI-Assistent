@@ -54,8 +54,7 @@ def test_trace_resampled_every_5m():
 
 def test_gaps_interpolated():
     rec = LapRecorder()
-    drive(rec, 1, step=1)
-    # rebuild a lap with a hole in 100..200 m
+    # lap with a hole in 100..200 m
     rec = LapRecorder()
     for d in list(range(0, 100, 2)) + list(range(200, LEN, 2)):
         rec.feed(tel(d), lapd(d), SESSION, SETUP)
@@ -125,3 +124,47 @@ def test_best_is_fastest_valid():
     store.add(key, mk(85000, False))
     assert store.valid_count(key) == 2
     assert store.best(key).time_ms == 90000
+
+
+def test_flashback_near_line_taints_lap():
+    store = ReferenceStore()
+    key = reference_key(SESSION, SETUP)
+    rec = LapRecorder()
+    drive(rec, 1, end=600)
+    rec.on_event("FLBK")
+    drive(rec, 1, start=50)  # rewound to ~50 m, finishes the lap
+    trace = rec.feed(tel(), lapd(0, 2, 90000), SESSION, SETUP)
+    assert trace is not None and not trace.valid
+    store.add(key, trace)
+    assert store.valid_count(key) == 0
+
+
+def test_backward_jump_near_line_taints_lap():
+    rec = LapRecorder()
+    drive(rec, 1, end=600)
+    drive(rec, 1, start=50)
+    trace = rec.feed(tel(), lapd(0, 2, 90000), SESSION, SETUP)
+    assert trace is not None and not trace.valid
+
+
+def test_dirty_flag_cleared_after_close():
+    rec = LapRecorder()
+    drive(rec, 1, end=600)
+    rec.on_event("FLBK")
+    drive(rec, 1, start=50)
+    rec.feed(tel(), lapd(0, 2, 90000), SESSION, SETUP)
+    drive(rec, 2, start=2)
+    assert rec.feed(tel(), lapd(0, 3, 91000), SESSION, SETUP).valid
+
+
+def test_zero_lap_time_invalid():
+    rec = LapRecorder()
+    drive(rec, 1)
+    trace = rec.feed(tel(), lapd(0, 2, 0), SESSION, SETUP)
+    assert trace is not None and not trace.valid
+
+
+def test_key_ignores_fuel_and_pins_digest():
+    assert reference_key(SESSION, SETUP) == reference_key(SESSION, replace(SETUP, fuel_load=99.0))
+    assert reference_key(SESSION, SETUP) != reference_key(SESSION, replace(SETUP, front_wing=6))
+    assert reference_key(SESSION, SETUP) == (7, "DIGEST", "dry")

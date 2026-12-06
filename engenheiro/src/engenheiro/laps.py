@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, fields, dataclass
 
 import numpy as np
 
@@ -32,6 +32,7 @@ class LapTrace:
 class LapRecorder:
     def __init__(self) -> None:
         self._lap_num: int | None = None
+        self._dirty = False
         self._reset()
 
     def _reset(self) -> None:
@@ -44,7 +45,9 @@ class LapRecorder:
 
     def on_event(self, code: str) -> None:
         if code == "FLBK":
+            # _lap_num is kept: the next record tells us which lap we rewound to.
             self._reset()
+            self._dirty = True  # rewound laps never enter learning
 
     def feed(self, telemetry: CarTelemetry, lap: LapData, session: Session,
              setup: Setup) -> LapTrace | None:
@@ -55,8 +58,12 @@ class LapRecorder:
         if self._lap_num is not None and lap.lap_num > self._lap_num:
             closed = self._close(lap.last_lap_ms, session)
             self._reset()
-        elif self._last is not None and d < self._last - BACKWARD_JUMP_M:
+            self._dirty = False
+        elif self._last is not None and (
+                d < self._last - BACKWARD_JUMP_M
+                or (self._lap_num is not None and lap.lap_num < self._lap_num)):
             self._reset()  # flashback / restart: drop lap in progress
+            self._dirty = True
         self._lap_num = lap.lap_num
 
         k = int(d // STEP_M)
@@ -82,14 +89,17 @@ class LapRecorder:
         vals = np.array([self._bins[k] for k in ks], dtype=float)
         grid = np.arange(n)
         cols = [np.interp(grid, ks, vals[:, i]) for i in range(3)]
-        valid = (not self._bad
+        valid = (not self._bad and not self._dirty and time_ms > 0
                  and self._heavy <= HEAVY_FRACTION * self._samples)
         return LapTrace(grid * float(STEP_M), cols[0], cols[1], cols[2],
                         int(time_ms), valid)
 
 
 def reference_key(session: Session, setup: Setup) -> tuple:
-    digest = hashlib.sha1(repr(astuple(setup)).encode()).hexdigest()[:16]
+    # fuel_load changes every session and is not a tuning choice: excluded.
+    items = tuple(v for f, v in zip(fields(setup), astuple(setup))
+                  if f.name != "fuel_load")
+    digest = hashlib.sha1(repr(items).encode()).hexdigest()[:16]
     return (session.track_id, digest, "wet" if session.weather >= WET_FROM else "dry")
 
 
