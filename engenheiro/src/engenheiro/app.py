@@ -8,6 +8,7 @@ and decoder errors are counted in Engineer.stats and ignored.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import math
 import threading
@@ -111,12 +112,15 @@ MAX_SPEED_POINTS = 200
 
 def _downsample(trace: LapTrace) -> tuple[list[int], list[int]]:
     """Speed (km/h) by lap distance (m), at most MAX_SPEED_POINTS ints each."""
-    n = len(trace.speed_kph)
+    sp = np.asarray(trace.speed_kph, dtype=float)
+    ds = np.asarray(trace.distance_m, dtype=float)
+    good = np.isfinite(sp) & np.isfinite(ds)  # unknown points are dropped, never faked
+    sp, ds = sp[good], ds[good]
+    n = len(sp)
     if n == 0:
         return [], []
     idx = np.unique(np.linspace(0, n - 1, min(n, MAX_SPEED_POINTS)).round().astype(int))
-    sp = np.nan_to_num(np.asarray(trace.speed_kph, dtype=float)[idx], nan=0.0)
-    ds = np.nan_to_num(np.asarray(trace.distance_m, dtype=float)[idx], nan=0.0)
+    sp, ds = sp[idx], ds[idx]
     return [int(round(v)) for v in sp], [int(round(v)) for v in ds]
 
 
@@ -292,6 +296,7 @@ class Engineer:
         self.lap = None
         self.queue.clear()
         self.queue.new_lap()
+        self._publish_reference()
 
     def _on_session(self, now: float, s: Session) -> None:
         prev = self.session
@@ -335,10 +340,30 @@ class Engineer:
             if self.key is not None:
                 self.recorder.mark_dirty()  # lap in progress mixes two keys
             self.key = key
+            self._publish_reference()
             self.engine.set_reference_key(key)
             self._laps = []
             self._summarized_valid = 0
             self.queue.clear()
+
+    def _publish_reference(self) -> None:
+        """Track/setup/session changed: dashboards drop best/laps/corners and relearn."""
+        try:
+            short = hashlib.sha1(repr(self.key).encode()).hexdigest()[:8] if self.key else None
+            self._publish({"type": "reference", "key": short,
+                           "corners": [_corner_dict(c) for c in self.corner_map.corners()]})
+        except Exception as exc:
+            log.debug("reference publish failed (%s)", type(exc).__name__)
+
+    def _publish_car(self, tel: CarTelemetry) -> None:
+        try:
+            fuel = self.status.fuel_remaining_laps if self.status else None
+            wear = list(self.damage.tyre_wear) if self.damage else None
+            self._publish({"type": "car", "fuel_remaining_laps": _num(fuel),
+                           "tyre_wear": wear, "tyre_surface": list(tel.tyre_surface),
+                           "brake_temps": list(tel.brake_temps)})
+        except Exception as exc:
+            log.debug("car publish failed (%s)", type(exc).__name__)
 
     def _check_gap(self, now: float) -> None:
         if self._last_tel_now is not None and not self._gap_cleared \
@@ -374,6 +399,7 @@ class Engineer:
                            "lap_num": lap.lap_num if lap else None})
         if now - self._last_stats_pub >= STATS_PUBLISH_S:
             self._last_stats_pub = now
+            self._publish_car(tel)
             self._publish({"type": "stats", **self.stats,
                            "orders_enabled": self.orders_enabled})
 

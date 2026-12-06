@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import select
+import socket
 import threading
 import time
 from collections import deque
@@ -54,6 +56,8 @@ class StateHub:
         self._best: dict | None = None
         self._callouts: deque[dict] = deque(maxlen=MAX_CALLOUTS)
         self._summary: str | None = None
+        self._car: dict | None = None
+        self._ref_key: str | None = None
         self._telemetry: dict | None = None
         self._stats: dict = {}
         self._counters = {"events": 0, "rejected": 0}
@@ -94,6 +98,14 @@ class StateHub:
         body = {k: v for k, v in ev.items() if k not in ("type", "id")}
         if typ == "session":
             self._session = body
+        elif typ in ("reference", "reset"):  # track/setup/session changed: drop stale data
+            self._best = None
+            self._laps.clear()
+            c = ev.get("corners")
+            self._corners = c if isinstance(c, list) else []
+            self._ref_key = ev.get("key") if isinstance(ev.get("key"), str) else None
+        elif typ == "car":
+            self._car = body
         elif typ == "corners":
             c = ev.get("corners")
             self._corners = c if isinstance(c, list) else []
@@ -138,6 +150,8 @@ class StateHub:
                 "last_spoken": spoken[-1] if spoken else None,
                 "summary": self._summary,
                 "telemetry": self._telemetry,
+                "car": self._car,
+                "reference_key": self._ref_key,
                 "stats": self._stats,
                 "counters": {**self._counters, "by_type": dict(self._by_type)},
                 "last_id": self._next_id - 1,
@@ -150,6 +164,18 @@ class StateHub:
             if timeout > 0 and not self._closed and self._next_id - 1 <= since:
                 self._cond.wait(timeout)
             return [e for e in self._ring if e["id"] > since], self._closed
+
+    def needs_reset(self, since: int) -> bool:
+        """True if `since` cannot be resumed: ahead of us (restart) or older than the ring."""
+        with self._cond:
+            last = self._next_id - 1
+            if since > last:
+                return True
+            return bool(self._ring) and since < self._ring[0]["id"] - 1
+
+    def wake(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
 
     def last_id(self) -> int:
         with self._cond:
@@ -176,7 +202,29 @@ def _client_gone(sock) -> bool:
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 30  # idle/slow clients; the SSE loop never reads, heartbeat is 15 s
     server: "_Server"
+
+    def send_header(self, keyword, value) -> None:
+        if keyword.lower() == "cache-control":
+            self._has_cc = True
+        super().send_header(keyword, value)
+
+    def end_headers(self) -> None:
+        if not getattr(self, "_has_cc", False):
+            super().send_header("Cache-Control", "no-store")
+        self._has_cc = False
+        super().end_headers()
+
+    def _host_ok(self) -> bool:
+        raw = (self.headers.get("Host") or "").strip().lower()
+        m = re.fullmatch(r"(\[[0-9a-f:.]+\]|[^:\[\]]+)(?::(\d+))?", raw)
+        if not m:
+            return False
+        name, port = m.group(1), m.group(2)
+        if port is not None and int(port) != self.server.server_address[1]:
+            return False
+        return self.server.host_allowed(name)
 
     def log_message(self, *a) -> None:  # silence
         pass
@@ -191,6 +239,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         try:
+            if not self._host_ok():
+                self._send(403, "text/plain; charset=utf-8", b"forbidden host")
+                return
             parts = urlsplit(self.path)
             path, hub = parts.path, self.server.hub
             if path == "/":
@@ -209,7 +260,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _sse(self, query: dict) -> None:
         hub = self.server.hub
-        raw = (query.get("since") or [self.headers.get("Last-Event-ID")])[0]
+        # Last-Event-ID (set by EventSource on reconnect) wins over ?since (stale URL)
+        raw = self.headers.get("Last-Event-ID")
+        if raw is None:
+            raw = (query.get("since") or [None])[0]
         try:
             since = int(raw) if raw is not None else hub.last_id()
         except ValueError:
@@ -225,6 +279,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         last_write = time.monotonic()
         while not self.server.stopping.is_set():
+            if hub.needs_reset(since):
+                self.wfile.write(b'data: {"type":"reset"}\n\n')
+                self.wfile.flush()
+                return
             events, closed = hub.events_since(since, POLL_S)
             if closed:
                 return
@@ -236,7 +294,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 last_write = time.monotonic()
             elif time.monotonic() - last_write >= self.server.heartbeat_s:
-                self.wfile.write(b": heartbeat\n\n")
+                self.wfile.write(b": heartbeat\n\nevent: hb\ndata: {}\n\n")
                 self.wfile.flush()
                 last_write = time.monotonic()
             if _client_gone(self.connection):
@@ -251,16 +309,24 @@ class _Server(ThreadingHTTPServer):
         self.hub = hub
         self.heartbeat_s = heartbeat_s
         self.stopping = threading.Event()
+        self._bind_host = addr[0]
         super().__init__(addr, _Handler)
+
+    def host_allowed(self, name: str) -> bool:
+        name = name.lower()
+        if name in ("127.0.0.1", "localhost", "[::1]"):
+            return True
+        bh = self._bind_host.lower()
+        if bh in ("0.0.0.0", "", "::"):  # explicit LAN opt-in: IP literals and own hostname
+            if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\]", name):
+                return True
+            return name in (socket.gethostname().lower(), socket.gethostname().lower() + ".local")
+        return name in (bh, f"[{bh}]")
 
     def shutdown(self) -> None:
         self.stopping.set()
-        self.hub_wake()
+        self.hub.wake()
         super().shutdown()
-
-    def hub_wake(self) -> None:
-        with self.hub._cond:
-            self.hub._cond.notify_all()
 
 
 def serve(hub: StateHub, port: int, host: str = "127.0.0.1",

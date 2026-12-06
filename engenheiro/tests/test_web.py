@@ -45,7 +45,8 @@ def get(server, path, timeout=5):
 
 def sse_open(server, path="/events"):
     s = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=1)
-    s.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+    port = server.server_address[1]
+    s.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
     return s
 
 
@@ -237,7 +238,8 @@ def test_sse_since_resume_and_last_event_id(srv):
     s.close()
     assert b"m3" in buf and b"m4" in buf and b"m2" not in buf
     s = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=1)
-    s.sendall(b"GET /events HTTP/1.1\r\nHost: x\r\nLast-Event-ID: 4\r\n\r\n")
+    s.sendall(f"GET /events HTTP/1.1\r\nHost: 127.0.0.1:{server.server_address[1]}\r\n"
+              "Last-Event-ID: 4\r\n\r\n".encode())
     buf = sse_read_until(s, b"m4")
     s.close()
     assert b"m4" in buf and b"m3" not in buf
@@ -319,3 +321,115 @@ def test_index_has_no_external_urls_or_innerhtml():
     assert not re.search(r"https?://", html)
     assert "innerHTML" not in html and "document.write" not in html and "eval(" not in html
     assert not re.search(r"(src|href)\s*=\s*[\"']?(//|[a-z]+:)", html)
+
+
+# --- fix round 1 ---------------------------------------------------------------
+def test_reconnect_prefers_last_event_id_over_since(srv):
+    hub, server = srv
+    for i in range(5):
+        hub.publish({"type": "callout", "text": f"m{i}"})
+    s = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=1)
+    s.sendall(b"GET /events?since=0 HTTP/1.1\r\nHost: x\r\nLast-Event-ID: 4\r\n\r\n".replace(
+        b"Host: x", f"Host: 127.0.0.1:{server.server_address[1]}".encode()))
+    buf = sse_read_until(s, b"m4")
+    s.close()
+    assert b"m4" in buf and b"m3" not in buf and b"m0" not in buf
+
+
+def test_since_beyond_latest_sends_reset(srv):
+    hub, server = srv
+    hub.publish({"type": "callout", "text": "a"})
+    s = sse_open(server, "/events?since=999")
+    buf = sse_read_until(s, b'"reset"')
+    s.close()
+    assert b'"type":"reset"' in buf
+
+
+def test_since_older_than_ring_sends_reset():
+    hub = StateHub(ring_size=10)
+    server = serve(hub, 0, heartbeat_s=0.3)
+    th = threading.Thread(target=server.serve_forever, daemon=True)
+    th.start()
+    try:
+        for i in range(30):
+            hub.publish({"type": "callout", "text": f"m{i}"})
+        s = sse_open(server, "/events?since=3")
+        buf = sse_read_until(s, b'"reset"')
+        s.close()
+        assert b'"type":"reset"' in buf and b"m5" not in buf
+        s = sse_open(server, "/events?since=25")
+        assert b"m29" in sse_read_until(s, b"m29")
+        s.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        th.join(5)
+
+
+def test_reference_event_clears_best_laps_corners():
+    hub = StateHub()
+    hub.publish({"type": "corners", "corners": [{"number": 1}]})
+    hub.publish(lap_event(1, 90000))
+    assert hub.snapshot()["best_lap"] and hub.snapshot()["laps"]
+    hub.publish({"type": "reference", "key": "abc", "corners": []})
+    s = hub.snapshot()
+    assert s["best_lap"] is None and s["laps"] == [] and s["corners"] == []
+    assert s["reference_key"] == "abc"
+    hub.publish(lap_event(2, 80000))
+    hub.publish({"type": "reset"})
+    assert hub.snapshot()["best_lap"] is None
+
+
+def test_car_event_in_snapshot():
+    hub = StateHub()
+    hub.publish({"type": "car", "fuel_remaining_laps": 2.5, "tyre_wear": [1, 2, 3, 4],
+                 "tyre_surface": [90, 91, 92, 93], "brake_temps": [400, 410, 420, 430]})
+    car = hub.snapshot()["car"]
+    assert car["fuel_remaining_laps"] == 2.5 and car["brake_temps"][3] == 430
+
+
+def test_host_allowlist(srv):
+    _, server = srv
+    port = server.server_address[1]
+    for host, code in ((f"127.0.0.1:{port}", 200), (f"localhost:{port}", 200),
+                       (f"[::1]:{port}", 200), ("evil.example", 403),
+                       (f"evil.example:{port}", 403), ("127.0.0.1:1", 403)):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.putrequest("GET", "/health", skip_host=True)
+        c.putheader("Host", host)
+        c.endheaders()
+        r = c.getresponse()
+        r.read()
+        c.close()
+        assert r.status == code, host
+        assert r.getheader("Cache-Control") == "no-store"
+
+
+def test_handler_timeout_attribute():
+    assert web._Handler.timeout == 30
+
+
+def test_downsample_drops_nan_inf():
+    from engenheiro.app import _downsample
+    from engenheiro.laps import LapTrace
+    d = np.arange(10) * 5.0
+    v = np.array([100, np.nan, 120, np.inf, 130, 140, -np.inf, 150, 160, 170.0])
+    sp, ds = _downsample(LapTrace(d, v, np.zeros(10), np.ones(10), 90000, True))
+    assert len(sp) == len(ds) == 7 and all(isinstance(x, int) for x in sp)
+    assert 5 not in ds and 15 not in ds and 30 not in ds
+    assert _downsample(LapTrace(d, np.full(10, np.nan), d, d, 1, True)) == ([], [])
+
+
+def test_engineer_publishes_reference_and_car():
+    hub = StateHub()
+    eng = Engineer(FakeSpeaker(), publish=hub.publish, on_summary=None)
+    for now, data in replay(FIXTURE, "fast"):
+        eng.handle(now, data)
+    types = {e["type"] for e in hub.events_since(0)[0]}
+    assert "reference" in types and "car" in types
+
+
+def test_index_shows_callout_times_and_dedupes():
+    html = INDEX.read_text(encoding="utf-8")
+    assert "clock(c.spoken_wall || c.wall)" in html
+    assert "ev.id <= S.lastId" in html and "clearTimeout(timer)" in html

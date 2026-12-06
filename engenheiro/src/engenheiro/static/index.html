@@ -40,6 +40,8 @@ td:first-child,th:first-child{text-align:left}
 .bar>i{display:block;height:100%;width:0}
 #bt>i{background:var(--ok)}#bb>i{background:var(--bad)}
 #sumtxt{white-space:pre-wrap;font-size:18px}
+.pill{background:#10141a;border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+.pill.hot{border-color:var(--bad);color:var(--bad);font-weight:700}
 .st{display:flex;flex-wrap:wrap;gap:6px 22px}
 </style>
 </head>
@@ -57,7 +59,7 @@ td:first-child,th:first-child{text-align:left}
     <h2>Voltas</h2>
     <div class="row"><div><div class="gl">volta atual</div><div class="big" id="curlap">-</div></div>
     <div><div class="gl">última</div><div class="big" id="lastlap">-</div></div></div>
-    <div class="gl" style="margin-top:6px">delta p/ melhor: <span id="delta" style="font-size:22px">-</span></div>
+    <div class="gl" style="margin-top:6px">última válida vs melhor: <span id="delta" style="font-size:22px">-</span></div>
     <ul id="laps" style="margin-top:8px"></ul>
   </section>
   <section class="w8">
@@ -88,6 +90,10 @@ td:first-child,th:first-child{text-align:left}
     </div>
   </section>
 
+  <section class="w12">
+    <h2>Carro (freios, pneus, combustível)</h2>
+    <div class="st" id="car"></div>
+  </section>
   <section class="w12"><h2>Resumo do engenheiro (LLM)</h2><div id="sumtxt">aguardando 5 voltas válidas</div></section>
 </main>
 <script>
@@ -95,12 +101,19 @@ td:first-child,th:first-child{text-align:left}
 var $ = function (id) { return document.getElementById(id); };
 var S = { session: null, corners: [], laps: [], best: null, callouts: [], telemetry: null,
           stats: {}, summary: null, cur: [], curLap: null, lastTel: 0, lastBeat: 0,
-          lastSpoken: null, pps: null, prevPk: null, prevPkT: 0, connected: false };
+          lastSpoken: null, lastId: 0, car: null, pps: null, prevPk: null, prevPkT: 0, connected: false };
 
 function fmt(ms) {
   if (typeof ms !== "number" || ms <= 0) return "-";
-  var m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
-  return m + ":" + (s < 10 ? "0" : "") + s.toFixed(3);
+  var tot = Math.round(ms), m = Math.floor(tot / 60000), r = tot % 60000;
+  var sec = Math.floor(r / 1000), mil = r % 1000;
+  return m + ":" + (sec < 10 ? "0" : "") + sec + "." + ("00" + mil).slice(-3);
+}
+function txt(v) { return v === null || v === undefined ? "" : String(v); }
+function clock(w) {
+  if (!w) return "";
+  var d = new Date(wallMs(w)), p = function (n) { return (n < 10 ? "0" : "") + n; };
+  return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
 }
 function el(tag, cls, text) {
   var e = document.createElement(tag);
@@ -115,7 +128,7 @@ function applyState(st) {
   S.session = st.session; S.corners = st.corners || []; S.laps = st.laps || [];
   S.best = st.best_lap; S.callouts = st.callouts || []; S.telemetry = st.telemetry;
   S.stats = st.stats || {}; S.summary = st.summary;
-  S.lastSpoken = st.last_spoken;
+  S.lastSpoken = st.last_spoken; S.car = st.car; S.lastId = st.last_id || 0;
   S.offset = st.server_time ? Date.now() - st.server_time * 1000 : 0;
   if (S.telemetry) { S.lastTel = Date.now(); addPoint(S.telemetry); }
   renderAll();
@@ -124,7 +137,14 @@ function wallMs(w) { return w * 1000 + (S.offset || 0); }
 
 function onEvent(ev) {
   S.lastBeat = Date.now();
+  if (ev.type === "reset") { connect(); return; }
+  if (typeof ev.id === "number") {
+    if (ev.id <= S.lastId) return;  /* replayed after a reconnect */
+    S.lastId = ev.id;
+  }
   switch (ev.type) {
+    case "reference": S.best = null; S.laps = []; S.corners = ev.corners || []; S.cur = []; break;
+    case "car": S.car = ev; break;
     case "session": S.session = ev; break;
     case "corners": S.corners = ev.corners || []; break;
     case "lap":
@@ -158,7 +178,7 @@ function rate(st) {
   S.prevPk = typeof st.packets === "number" ? st.packets : null; S.prevPkT = now;
 }
 function addPoint(t) {
-  if (typeof t.lap_distance_m !== "number" || typeof t.speed_kph !== "number") return;
+  if (typeof t.lap_distance_m !== "number" || typeof t.speed_kph !== "number" || t.lap_distance_m < 0) return;
   var last = S.cur.length ? S.cur[S.cur.length - 1] : null;
   if (t.lap_num !== S.curLap || (last && t.lap_distance_m < last[0] - 50)) { S.cur = []; S.curLap = t.lap_num; }
   S.cur.push([t.lap_distance_m, t.speed_kph]);
@@ -166,7 +186,7 @@ function addPoint(t) {
 }
 
 /* ---- rendering ---- */
-function renderAll() { renderStatic(); renderLive(); drawChart(); }
+function renderAll() { renderStatic(); renderCar(); renderLive(); drawChart(); }
 
 function renderStatic() {
   var s = S.session;
@@ -178,7 +198,8 @@ function renderStatic() {
   S.callouts.slice().reverse().forEach(function (c) {
     var li = el("li", c.spoken ? "" : "sup");
     li.appendChild(el("span", c.spoken ? "tag spoken" : "tag", c.spoken ? "falou" : (c.dropped ? "descartada" : "suprimida")));
-    li.appendChild(document.createTextNode((c.corner ? "C" + c.corner + ": " : "") + c.text));
+    li.appendChild(el("span", "tag", clock(c.spoken_wall || c.wall)));
+    li.appendChild(document.createTextNode((c.corner ? "C" + c.corner + ": " : "") + txt(c.text)));
     ul.appendChild(li);
   });
 
@@ -191,9 +212,11 @@ function renderStatic() {
   });
   var last = S.laps.length ? S.laps[S.laps.length - 1] : null;
   $("lastlap").textContent = last ? fmt(last.time_ms) : "-";
+  var lastValid = null;
+  S.laps.forEach(function (l) { if (l.valid) lastValid = l; });
   var d = $("delta");
-  if (last && S.best) {
-    var diff = (last.time_ms - S.best.time_ms) / 1000;
+  if (lastValid && S.best) {
+    var diff = (lastValid.time_ms - S.best.time_ms) / 1000;
     d.textContent = (diff > 0 ? "+" : "") + diff.toFixed(3) + " s";
     d.className = diff > 0 ? "pos" : "neg";
   } else { d.textContent = "-"; d.className = ""; }
@@ -214,6 +237,25 @@ function renderStatic() {
   $("sumtxt").textContent = S.summary || "aguardando 5 voltas válidas";
 }
 
+var TYRE_MAX = 105, BRAKE_MAX = 1000, FUEL_WARN = 3, POS = ["TD", "TE", "DD", "DE"];
+function pill(box, label, val, unit, hot) {
+  var p = el("div", "pill" + (hot ? " hot" : ""), label + ": " + (val === null || val === undefined ? "-" : Math.round(val) + unit));
+  box.appendChild(p);
+}
+function renderCar() {
+  var box = $("car"); clear(box);
+  var c = S.car;
+  if (!c) { box.appendChild(el("div", "pill", "sem dados do carro")); return; }
+  var f = typeof c.fuel_remaining_laps === "number" && c.fuel_remaining_laps >= 0 ? c.fuel_remaining_laps : null;
+  box.appendChild(el("div", "pill" + (f !== null && f < FUEL_WARN ? " hot" : ""),
+    "Combustível: " + (f === null ? "-" : f.toFixed(1) + " voltas")));
+  for (var i = 0; i < 4; i++) {
+    var w = c.tyre_wear && c.tyre_wear[i], ts = c.tyre_surface && c.tyre_surface[i], bt = c.brake_temps && c.brake_temps[i];
+    pill(box, "Pneu " + POS[i] + " desgaste", w, "%", false);
+    pill(box, "Pneu " + POS[i] + " temp", ts, "°C", typeof ts === "number" && ts > TYRE_MAX);
+    pill(box, "Freio " + POS[i], bt, "°C", typeof bt === "number" && bt > BRAKE_MAX);
+  }
+}
 function renderLive() {
   var t = S.telemetry, ok = Date.now() - S.lastTel < 3000 && S.lastTel > 0;
   $("gspeed").textContent = ok && t && t.speed_kph !== null ? String(Math.round(t.speed_kph)) : "sem dados";
@@ -222,12 +264,12 @@ function renderLive() {
   $("bt").firstChild.style.width = ok && t ? Math.round(100 * (t.throttle || 0)) + "%" : "0";
   $("bb").firstChild.style.width = ok && t ? Math.round(100 * (t.brake || 0)) + "%" : "0";
   $("curlap").textContent = ok && t && t.lap_num ? "V" + t.lap_num : "-";
-  var now = Date.now(), conn = S.connected;
+  var now = Date.now(), conn = S.connected && (now - S.lastBeat < 25000);
   $("dot").className = "dot" + (conn ? " on" : "");
   $("conn").textContent = !conn ? "desconectado" : (ok ? "ao vivo" : "sem dados");
 
   var sp = S.lastSpoken;
-  $("say").textContent = sp ? sp.text : "-";
+  $("say").textContent = sp ? txt(sp.text) : "-";
   var age = "";
   if (sp && (sp.spoken_wall || sp.wall)) {
     var secs = Math.max(0, Math.round((now - wallMs(sp.spoken_wall || sp.wall)) / 1000));
@@ -275,25 +317,37 @@ function drawChart() {
 }
 
 /* ---- connection ---- */
+var es = null, timer = null, backoff = 1000;
 function loadState() {
   return fetch("/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (st) {
     S.connected = true; S.lastBeat = Date.now(); applyState(st); return st;
   });
 }
-function startSSE() {
+function closeES() { if (es) { es.close(); es = null; } }
+function schedule() {
+  S.connected = false;
+  if (timer) return;
+  timer = setTimeout(function () { timer = null; connect(); }, backoff);
+  backoff = Math.min(backoff * 2, 10000);
+}
+function connect() {
+  closeES();
+  if (timer) { clearTimeout(timer); timer = null; }
   loadState().then(function (st) {
-    var es = new EventSource("/events?since=" + st.last_id);
-    es.onopen = function () { S.connected = true; S.lastBeat = Date.now(); };
-    es.onmessage = function (m) { try { S.connected = true; onEvent(JSON.parse(m.data)); } catch (e) {} };
-    es.onerror = function () { S.connected = false; };  /* EventSource reconnects by itself */
-    setInterval(function () { if (es.readyState === 2) { es.close(); startSSE(); } }, 5000);
-  }).catch(function () { setTimeout(startSSE, 2000); });
+    backoff = 1000;
+    var e = new EventSource("/events?since=" + st.last_id);
+    es = e;
+    e.onopen = function () { S.connected = true; S.lastBeat = Date.now(); };
+    e.onmessage = function (m) { try { S.connected = true; onEvent(JSON.parse(m.data)); } catch (x) {} };
+    e.addEventListener("hb", function () { S.connected = true; S.lastBeat = Date.now(); });
+    e.onerror = function () { S.connected = false; if (e.readyState === 2) { closeES(); schedule(); } };
+  }).catch(schedule);
 }
 function startPolling() {
   var tick = function () { loadState().catch(function () { S.connected = false; }); };
   tick(); setInterval(tick, 2000);
 }
-if (typeof EventSource === "function") startSSE(); else startPolling();
+if (typeof EventSource === "function") connect(); else startPolling();
 setInterval(renderLive, 500);
 window.addEventListener("resize", drawChart);
 </script>
