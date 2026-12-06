@@ -18,4 +18,4 @@ MIN_BRAKE_DELTA_M = 3         # smaller brake-point deltas are noise (also "alre
 MIN_EXIT_DELTA_KPH = 3        # smaller exit-speed deltas are noise
 BRAKE_ON = 0.30               # same brake threshold as corner detection
 BRAKE_SEARCH_M = 60           # look for the lap's brake point this far before the corner's
-BRAKE_REENTRY_M = 5           # brake on this close before brake_start_m (then off) = ambiguous
+BRAKE_LATE_SEARCH_M = 15      # brake off at the corner's brake_start_m: look for the onset only this far after it

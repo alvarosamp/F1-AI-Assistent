@@ -252,11 +252,12 @@ def test_new_setup_means_silent_again():
     assert exit_now(eng, bp=308).kind == "describe"
 
 
-def real_map_engine(late_vmin):
+def real_map_engine(late_vmin, early_bp=290):
     """Wire the REAL CornerMap: 3 laps braking at 300 m, then one braking at
-    280 m (80 km/h minimum) closed last, so the map's window starts at 280 m."""
+    `early_bp` (80 km/h minimum) closed last, so the map's corner starts
+    there. The current lap brakes at 280 m."""
     late = [lap(300, vmin=late_vmin, time_ms=90000 + i) for i in range(3)]
-    early = lap(280, vmin=80, time_ms=91000)
+    early = lap(early_bp, vmin=80, time_ms=91000)
     store, cm = ReferenceStore(), CornerMap()
     eng = RuleEngine(store)
     eng.set_reference_key(KEY)
@@ -274,6 +275,10 @@ def test_late_braking_but_slower_gives_no_order_with_real_corner_map():
         c = real_map_engine(vmin)
         assert c is not None and c.kind == "describe"
         assert c.text == "Curva 1: freou 20 m mais cedo que seu melhor."
+        # Map corner from a 280 m lap: the 300 m laps brake > 15 m after the
+        # map's brake_start, so their brake point is unknown -> still no order.
+        c = real_map_engine(vmin, early_bp=280)
+        assert c is None or c.kind != "order"
 
 
 def test_late_braking_and_faster_gives_order_with_real_corner_map():
@@ -366,3 +371,49 @@ def test_brake_point_single_corner_onset():
 def test_brake_point_none_when_trail_braking_into_corner():
     # Brake already on since 200 m (before the 60 m window) through 300 m.
     assert _brake_point(lap(200), C1) is None
+
+
+def runs_lap(runs, time_ms=90000, throttle_between=1.0):
+    """Lap with brake applied on the given (start, end) runs; speed drops
+    8 km/h per bin while braking (min 80) and rises 2 km/h per bin otherwise.
+    Throttle is 0 while braking, `throttle_between` elsewhere."""
+    d = np.arange(N) * float(STEP_M)
+    br = np.zeros(N)
+    for a, b in runs:
+        br[(d >= a) & (d <= b)] = 1.0
+    v = np.full(N, 300.0)
+    for i in range(1, N):
+        v[i] = max(80.0, v[i - 1] - 8) if br[i] else min(300.0, v[i - 1] + 2)
+    th = np.where(br > 0, 0.0, throttle_between)
+    return LapTrace(d, v, br, th, time_ms, True)
+
+
+def test_dab_before_corner_then_late_rebrake_is_ambiguous():
+    assert _brake_point(runs_lap([(285, 290), (310, 380)]), C1) is None
+    assert _brake_point(runs_lap([(280, 290), (305, 380)]), C1) is None
+    store = ReferenceStore()
+    eng = RuleEngine(store)
+    eng.set_reference_key(KEY)
+    eng.on_state(tele(), status(), damage(), 0.0)
+    for i in range(4):
+        t = runs_lap([(285, 290), (310, 380)], time_ms=89000 + i)
+        store.add(KEY, t)
+        eng.on_lap_closed(t, True)
+    c = eng.on_corner_exit(C1, runs_lap([(300, 380)], time_ms=91000), 10.0)
+    assert c is None or c.kind != "order"
+
+
+def test_late_onset_only_within_15m_of_brake_start():
+    assert _brake_point(runs_lap([(305, 380)]), C1) == 305.0
+    assert _brake_point(runs_lap([(315, 380)]), C1) == 315.0
+    assert _brake_point(runs_lap([(320, 380)]), C1) is None
+    assert _brake_point(runs_lap([(370, 380)]), C1) is None
+
+
+def test_earlier_run_without_throttle_recovery_is_ambiguous():
+    # Brake on at 300 (run from 295) but a dab at 280-285 with no throttle
+    # pick-up between them: cannot tell where this corner's braking began.
+    lap_ = runs_lap([(280, 285), (295, 380)], throttle_between=0.2)
+    assert _brake_point(lap_, C1) is None
+    # Same, but throttle back to full between the runs: separate corner.
+    assert _brake_point(runs_lap([(280, 285), (295, 380)]), C1) == 295.0

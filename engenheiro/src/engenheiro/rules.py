@@ -31,7 +31,7 @@ from typing import Literal
 import numpy as np
 
 from . import config as cfg
-from .corners import Corner
+from .corners import EXIT_THROTTLE, Corner
 from .laps import STEP_M, LapTrace, ReferenceStore
 from .packets import CarDamage, CarStatus, CarTelemetry
 
@@ -59,35 +59,41 @@ class Callout:
 
 
 def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
-    """Onset of THIS corner's braking (brake >= BRAKE_ON), or None.
+    """Onset of THIS corner's braking (brake >= BRAKE_ON), or None when it
+    cannot be told for sure (None means: no order). Window W = the
+    BRAKE_SEARCH_M (60 m) before corner.brake_start_m (bs).
 
-    - If the brake is on at corner.brake_start_m, the answer is the onset of
-      that same continuous run, which must lie within BRAKE_SEARCH_M before
-      brake_start_m (else trail braking from earlier / braking far too early:
-      None).
-    - If the brake is off there, the answer is the first onset after
-      brake_start_m (driver braked later than the map's lap), up to the apex.
-      If a run was still on within BRAKE_REENTRY_M before brake_start_m
-      (brake released just before and re-applied) it is ambiguous: None.
-    An earlier, separate run (e.g. the first corner of a chicane) that ended
-    before brake_start_m is never taken as this corner's brake point.
+    - Brake ON at bs: the onset of that same continuous run, which must lie
+      in W (else trail braking / braking far too early: None). Any earlier
+      braking in W must be a clearly separate run: throttle >= 0.9 at some
+      bin between it and this run (e.g. first corner of a chicane);
+      otherwise None.
+    - Brake OFF at bs: None if there is ANY braking in W (a dab before the
+      corner then a re-application is ambiguous); else the first onset in
+      (bs, bs + BRAKE_LATE_SEARCH_M]; else None.
     """
-    d, b = trace.distance_m, trace.brake
+    d, b, th = trace.distance_m, trace.brake, trace.throttle
     on = b >= cfg.BRAKE_ON
-    k = int(np.searchsorted(d, corner.brake_start_m))
+    bs = corner.brake_start_m
+    lo = bs - cfg.BRAKE_SEARCH_M
+    k = int(np.searchsorted(d, bs))
     if k >= len(d):
         return None
     if on[k]:
         j = k
         while j > 0 and on[j - 1]:
             j -= 1
-        if j == 0 or d[j] < corner.brake_start_m - cfg.BRAKE_SEARCH_M:
+        if j == 0 or d[j] < lo:
             return None
+        earlier = np.flatnonzero(on[:j] & (d[:j] >= lo))
+        if len(earlier):
+            p = int(earlier[-1])
+            if not np.any(th[p + 1:j] >= EXIT_THROTTLE):
+                return None
         return float(d[j])
-    back = (d >= corner.brake_start_m - cfg.BRAKE_REENTRY_M) & (d < corner.brake_start_m)
-    if np.any(on & back):
+    if np.any(on & (d >= lo) & (d < bs)):
         return None
-    after = np.flatnonzero(on & (d > corner.brake_start_m) & (d <= corner.apex_m))
+    after = np.flatnonzero(on & (d > bs) & (d <= bs + cfg.BRAKE_LATE_SEARCH_M))
     return float(d[after[0]]) if len(after) else None
 
 
