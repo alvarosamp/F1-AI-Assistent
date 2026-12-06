@@ -20,3 +20,4 @@ BRAKE_ON = 0.30               # same brake threshold as corner detection
 BRAKE_SEARCH_M = 60           # look for the lap's brake point this far before the corner's
 BRAKE_LATE_SEARCH_M = 15      # brake off at the corner's brake_start_m: look for the onset only this far after it
 BRAKE_SEPARATE_GAP_M = 5      # an earlier brake run counts as another corner only if it ends > 5 m before brake_start_m
+BRAKE_STRUCTURE_MATCH_M = 10  # dropped earlier runs must match across compared laps within this distance

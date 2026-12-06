@@ -475,3 +475,40 @@ def test_brake_point_window_edges():
     short = LapTrace(t.distance_m[:k], t.speed_kph[:k], t.brake[:k],
                      t.throttle[:k], t.time_ms, True)
     assert _brake_point(short, C1) is None
+
+
+def test_chicane_merged_in_current_lap_is_inconsistent():
+    # Best/history laps brake for the first corner at 255-265, full throttle,
+    # then brake from 300 (first run dropped as another corner -> bp 300).
+    # The current lap holds the brake from 255 (or 265) through the corner:
+    # one run, bp 255. Comparing them would order "brake later" into the
+    # first corner -> no order.
+    for cur_runs in ([(255, 380)], [(265, 380)]):
+        eng = _engine_with_history(
+            [runs_lap([(255, 265), (300, 380)], time_ms=89000 + i) for i in range(4)])
+        c = eng.on_corner_exit(C1, runs_lap(cur_runs, time_ms=91000), 10.0)
+        assert c is None or c.kind != "order"
+        assert eng.last_block_reason == "inconsistent brake structure"
+
+
+def test_symmetric_chicane_still_orders_with_proof():
+    # Every lap has the separate first-corner run (onsets within 10 m).
+    assert _brake_point(runs_lap([(255, 265), (300, 380)]), C1) == 300.0
+    eng = _engine_with_history(
+        [runs_lap([(255, 265), (300, 380)], time_ms=89000 + i) for i in range(4)])
+    c = eng.on_corner_exit(C1, runs_lap([(250, 260), (290, 380)], time_ms=91000), 10.0)
+    assert c is not None and c.kind == "order"
+    assert c.text == "Na sua melhor, você freou aqui. Freie 3 m mais tarde."
+
+
+def test_nan_brake_inside_window_is_unknown():
+    t = runs_lap([(300, 380)])
+    t.brake[int(340 // STEP_M)] = np.nan
+    assert _brake_point(t, C1) is None
+    t = runs_lap([(300, 380)])
+    t.brake[int(250 // STEP_M)] = np.nan
+    assert _brake_point(t, C1) is None
+    # NaN just before the window opens: cannot tell 240 is a true onset.
+    t = runs_lap([(200, 380)])
+    t.brake[int(235 // STEP_M)] = np.nan
+    assert _brake_point(t, C1) is None

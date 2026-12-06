@@ -17,6 +17,9 @@ All laps compared at a corner (current, reference, history) are timed over ONE
 shared stretch chosen at decision time: from the earliest brake onset among
 them to corner.exit_m. Timing each lap from its own brake point would hide
 the time lost by braking later and overshooting.
+All those laps must also split their braking the same way (same earlier
+runs dropped as another corner); otherwise no brake point is compared
+(last_block_reason "inconsistent brake structure").
 
 Orders are only "brake later" and only under all safety rules (see
 _order_request). Unknown damage state (no CarDamage seen yet) blocks orders.
@@ -59,8 +62,17 @@ class Callout:
 
 
 def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
-    """Onset of THIS corner's single brake application, or None when it
-    cannot be told for sure (None means: no order).
+    return _brake_analysis(trace, corner)[0]
+
+
+def _brake_analysis(trace: LapTrace, corner: Corner
+                    ) -> tuple[float | None, tuple[float, ...] | None]:
+    """(brake point, dropped) for THIS corner. The brake point is the onset
+    of the corner's single brake application, or None when it cannot be told
+    for sure (None means: no order). `dropped` holds the window-clipped
+    onsets of the earlier runs dropped as another corner (rule below), or
+    None when the brake structure is unknown (trace short of the apex, or a
+    NaN brake bin in W).
 
     W = [bs - BRAKE_SEARCH_M, apex_m], bs = corner.brake_start_m. Split the
     braking (brake >= BRAKE_ON) inside W into contiguous runs.
@@ -73,15 +85,17 @@ def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
       [bs - BRAKE_SEARCH_M, bs + BRAKE_LATE_SEARCH_M]. Its onset is the
       brake point. Two runs (dab then re-brake, lift and re-apply, release
       and re-brake before the apex), no run, or a trace not reaching the
-      apex -> None.
+      apex -> None. A NaN brake bin inside W -> None (unknown).
     """
     d, b, th = trace.distance_m, trace.brake, trace.throttle
     bs, apex = corner.brake_start_m, corner.apex_m
     lo = bs - cfg.BRAKE_SEARCH_M
     if len(d) == 0 or d[-1] < apex:
-        return None
-    on = b >= cfg.BRAKE_ON
+        return None, None
     idx = np.flatnonzero((d >= lo) & (d <= apex))
+    if not np.all(np.isfinite(b[idx])):
+        return None, None
+    on = b >= cfg.BRAKE_ON
     runs: list[tuple[int, int]] = []  # (first, last) index of each run in W
     for i in idx:
         if on[i]:
@@ -89,20 +103,36 @@ def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
                 runs[-1] = (runs[-1][0], i)
             else:
                 runs.append((i, i))
+    dropped: list[float] = []
     while len(runs) > 1:
         (s0, e0), (s1, _) = runs[0], runs[1]
         if d[e0] < bs - cfg.BRAKE_SEPARATE_GAP_M and d[s1] <= bs \
                 and np.any(th[e0 + 1:s1] >= EXIT_THROTTLE):
+            dropped.append(float(d[s0]))
             runs.pop(0)
         else:
             break
+    drop = tuple(dropped)
     if len(runs) != 1:
-        return None
+        return None, drop
     s = runs[0][0]
-    if s == 0 or on[s - 1]:
-        return None  # already braking when the window opens: no true onset
+    if s == 0 or on[s - 1] or not np.isfinite(b[s - 1]):
+        return None, drop  # already braking when the window opens: no true onset
     onset = float(d[s])
-    return onset if lo <= onset <= bs + cfg.BRAKE_LATE_SEARCH_M else None
+    return (onset if lo <= onset <= bs + cfg.BRAKE_LATE_SEARCH_M else None), drop
+
+
+def _same_structure(structs: list[tuple[float, ...] | None]) -> bool:
+    """True if every lap with a known brake structure dropped the same
+    earlier runs (same count, onsets pairwise within BRAKE_STRUCTURE_MATCH_M).
+    Unknown structures (None) have no brake point and are skipped here."""
+    known = [s for s in structs if s is not None]
+    if not known:
+        return True
+    first = known[0]
+    return all(len(s) == len(first) and all(
+        abs(a - b) <= cfg.BRAKE_STRUCTURE_MATCH_M for a, b in zip(s, first))
+        for s in known[1:])
 
 
 def _covers(trace: LapTrace, end_m: float) -> bool:
@@ -182,9 +212,18 @@ class RuleEngine:
         if best is None or not _covers(current_lap, corner.exit_m) \
                 or not _covers(best, corner.exit_m):
             return None
-        cur_bp = _brake_point(current_lap, corner)
-        ref_bp = _brake_point(best, corner)
-        req = self._order_request(corner, current_lap, cur_bp, ref_bp)
+        cur_bp, cur_s = _brake_analysis(current_lap, corner)
+        ref_bp, ref_s = _brake_analysis(best, corner)
+        hist = [(t, *_brake_analysis(t, corner)) for t in self._traces
+                if _covers(t, corner.exit_m)]
+        # A lap whose brake runs split differently (e.g. a chicane's first
+        # corner dropped as separate in one lap, merged in another) makes
+        # brake points incomparable: treat as no brake point at all.
+        consistent = _same_structure([cur_s, ref_s] + [s for _, _, s in hist])
+        if not consistent:
+            cur_bp = ref_bp = None
+        req = self._order_request(corner, current_lap, cur_bp, ref_bp,
+                                  [(t, bp) for t, bp, _ in hist], consistent)
         if req is not None:
             self._last_order_lap[corner.number] = self._laps_closed
             return Callout("order", f"Na sua melhor, você freou aqui. Freie {req} m mais tarde.",
@@ -210,10 +249,14 @@ class RuleEngine:
         return Callout("describe", text, corner.number, PRIORITY_DESCRIBE, now)
 
     def _order_request(self, corner: Corner, cur: LapTrace, cur_bp: float | None,
-                       ref_bp: float | None) -> int | None:
+                       ref_bp: float | None,
+                       hist: list[tuple[LapTrace, float | None]],
+                       consistent: bool = True) -> int | None:
         """Meters to ask for ("brake later"), or None if ANY safety rule fails
         (the reason is left in last_block_reason)."""
         reason = self._block_reason()
+        if reason is None and not consistent:
+            reason = "inconsistent brake structure"
         if reason is None and (cur_bp is None or ref_bp is None):
             reason = "no brake point"
         if reason is None and ref_bp - cur_bp < cfg.MIN_BRAKE_DELTA_M:
@@ -222,7 +265,7 @@ class RuleEngine:
         if reason is None and last is not None \
                 and self._laps_closed - last < cfg.ORDER_REPEAT_LAPS:
             reason = "repeat window"
-        if reason is None and not self._proven(corner, cur, cur_bp, ref_bp):
+        if reason is None and not self._proven(corner, cur, cur_bp, ref_bp, hist):
             reason = "no proof"
         self.last_block_reason = reason
         if reason is not None:
@@ -232,7 +275,7 @@ class RuleEngine:
         return max(1, math.floor(min(cfg.ORDER_FRACTION * gap, cfg.ORDER_MAX_M)))
 
     def _proven(self, corner: Corner, cur: LapTrace, cur_bp: float,
-                ref_bp: float) -> bool:
+                ref_bp: float, hist: list[tuple[LapTrace, float | None]]) -> bool:
         """Proof in the driver's own valid laps that braking later here is faster.
         Every lap is timed over the SAME stretch: earliest brake onset among
         current, reference and history laps -> corner.exit_m. Needs
@@ -240,8 +283,6 @@ class RuleEngine:
         MIN_BRAKE_DELTA_M) each faster than EVERY other lap (earlier-braking
         laps, laps without a clear onset, and the current lap), and the
         fastest of all those laps must be a later-braking one."""
-        hist = [(t, _brake_point(t, corner)) for t in self._traces
-                if _covers(t, corner.exit_m)]
         start = min([cur_bp, ref_bp] + [bp for _, bp in hist if bp is not None])
         end = corner.exit_m
         cur_t = _time_ms(cur, start, end)
