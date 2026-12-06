@@ -1,0 +1,20 @@
+"""Adjustable thresholds for the rule engine."""
+
+# --- State warnings (work without lap history) ---
+TYRE_SURFACE_MAX_C = 105      # car guide value
+BRAKE_TEMP_MAX_C = 1000       # placeholder to calibrate
+FUEL_LAPS_WARN = 3
+STATE_COOLDOWN_S = 20         # min seconds between two warnings of the same kind
+
+# --- Orders ("brake later") ---
+ORDER_MIN_PROOF_LAPS = 3
+ORDER_FRACTION = 0.3
+ORDER_MAX_M = 5
+ORDER_REPEAT_LAPS = 2
+PROOF_WINDOW_LAPS = 10        # proof uses only the last N valid laps per corner
+
+# --- Describe / matching ---
+MIN_BRAKE_DELTA_M = 3         # smaller brake-point deltas are noise (also "already equal")
+MIN_EXIT_DELTA_KPH = 3        # smaller exit-speed deltas are noise
+BRAKE_ON = 0.30               # same brake threshold as corner detection
+BRAKE_SEARCH_M = 60           # look for the lap's brake point this far before the corner's

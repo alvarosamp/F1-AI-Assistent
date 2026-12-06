@@ -1,0 +1,253 @@
+from dataclasses import fields
+
+import numpy as np
+
+from engenheiro.corners import Corner
+from engenheiro.laps import STEP_M, LapTrace, ReferenceStore
+from engenheiro.packets import CarDamage, CarStatus, CarTelemetry
+from engenheiro.rules import Callout, RuleEngine
+
+N = 200  # 1000 m
+KEY = ("track", "setup", "dry")
+C1 = Corner(1, brake_start_m=300.0, apex_m=380.0, exit_m=480.0, min_speed_kph=80.0)
+
+
+# NOTE: traces are on the 5 m grid, so brake points are multiples of 5 m.
+def lap(bp=300.0, vmin=80.0, exit_v=200.0, time_ms=90000, valid=True, upto=None):
+    """Synthetic lap with one corner: full speed until brake point `bp`,
+    linear drop to `vmin` at 380 m, linear rise to `exit_v` at 480 m, then
+    back to top by 580 m. Braking later -> less time in the corner window."""
+    d = np.arange(N) * float(STEP_M)
+    top = 300.0
+    v = np.full(N, top)
+    br = np.zeros(N)
+    th = np.ones(N)
+    for i, x in enumerate(d):
+        if bp <= x <= 380:
+            v[i] = top + (vmin - top) * (x - bp) / (380 - bp)
+            br[i] = 1.0
+            th[i] = 0.0
+        elif 380 < x <= 480:
+            v[i] = vmin + (exit_v - vmin) * (x - 380) / 100
+            th[i] = 0.5
+        elif 480 < x <= 580:
+            v[i] = exit_v + (top - exit_v) * (x - 480) / 100
+    if upto is not None:  # partial lap in progress
+        k = int(upto // STEP_M) + 1
+        d, v, br, th = d[:k], v[:k], br[:k], th[:k]
+    return LapTrace(d, v, br, th, time_ms, valid)
+
+
+def make(cls, **kw):
+    vals = {f.name: 0 for f in fields(cls)}
+    vals.update(kw)
+    return cls(**vals)
+
+
+def tele(surface=(90, 90, 90, 90), brakes=(500, 500, 500, 500)):
+    return make(CarTelemetry, tyre_surface=surface, brake_temps=brakes,
+                tyre_inner=(200, 200, 200, 200), tyre_pressure=(30.0,) * 4,
+                surface_type=(0,) * 4)
+
+
+def status(fuel_laps=10.0):
+    return make(CarStatus, fuel_remaining_laps=fuel_laps)
+
+
+def damage(components=(0,) * 18, tyre=(0,) * 4, brake=(0,) * 4):
+    return CarDamage((5.0,) * 4, tyre, brake, (0,) * 4, components)
+
+
+def engine_with(laps, key=KEY, healthy=True):
+    """Store + engine fed with the given valid laps (closed in order)."""
+    store = ReferenceStore()
+    eng = RuleEngine(store)
+    eng.set_reference_key(key)
+    eng.set_corners([C1])
+    if healthy:
+        eng.on_state(tele(), status(), damage(), now=0.0)
+    for t in laps:
+        store.add(key, t)
+        eng.on_lap_closed(t, t.valid)
+    return store, eng
+
+
+# Three proof laps: all brake at 300 m and are faster in the corner than a
+# lap braking earlier. Best lap (lowest time_ms) brakes at 300 m.
+PROOF = [lap(300, time_ms=90000), lap(300, time_ms=90100), lap(300, time_ms=90200)]
+
+
+def exit_now(eng, bp=300.0, vmin=80.0, exit_v=200.0, now=10.0):
+    return eng.on_corner_exit(C1, lap(bp, vmin, exit_v, upto=490), now)
+
+
+def test_silent_until_three_valid_laps():
+    store, eng = engine_with(PROOF[:2])
+    assert exit_now(eng, bp=308) is None
+    store.add(KEY, PROOF[2])
+    eng.on_lap_closed(PROOF[2], True)
+    c = exit_now(eng, bp=308)
+    assert c is not None and c.kind == "describe"
+
+
+def test_describe_text_with_delta():
+    _, eng = engine_with(PROOF)
+    c = exit_now(eng, bp=310, now=12.5)
+    assert c == Callout("describe", "Curva 1: freou 10 m mais tarde que seu melhor.",
+                        1, 3, 12.5)
+    assert exit_now(eng, exit_v=195).text == "Saída da 1: 5 km/h abaixo."
+    assert exit_now(eng, exit_v=207).text == "Saída da 1: 7 km/h acima."
+    # Larger meaningful delta wins: 5 m later vs 10 km/h slower exit.
+    assert exit_now(eng, bp=305, exit_v=190).text == "Saída da 1: 10 km/h abaixo."
+    # Noise only (0 m, 2 km/h) -> nothing.
+    assert exit_now(eng, bp=300, exit_v=198) is None
+    # Earlier braking described when orders are blocked (red flag).
+    eng.on_event("RDFL")
+    c = exit_now(eng, bp=285)
+    assert c.kind == "describe"
+    assert c.text == "Curva 1: freou 15 m mais cedo que seu melhor."
+
+
+def test_order_requires_proof_and_is_capped_at_5m():
+    _, eng = engine_with(PROOF)
+    c = exit_now(eng, bp=280)  # 20 m early -> 30% = 6 m -> capped at 5 m
+    assert c.kind == "order"
+    assert c.text == "Na sua melhor, você freou aqui. Freie 5 m mais tarde."
+    # Later braking that was SLOWER (deeper minimum) is no proof.
+    slow = [lap(300, vmin=40, time_ms=90000), lap(300, vmin=40, time_ms=90100),
+            lap(300, vmin=40, time_ms=90200)]
+    _, eng2 = engine_with(slow)
+    c2 = exit_now(eng2, bp=280)
+    assert c2 is None or c2.kind == "describe"
+
+
+def test_no_order_when_fewer_than_three_proof_laps():
+    laps = [lap(300, time_ms=90000), lap(300, time_ms=90100), lap(280, time_ms=90200)]
+    _, eng = engine_with(laps)
+    c = exit_now(eng, bp=280)
+    assert c.kind == "describe"
+    assert c.text == "Curva 1: freou 20 m mais cedo que seu melhor."
+
+
+def test_order_text_cites_best_lap():
+    _, eng = engine_with(PROOF)
+    c = exit_now(eng, bp=290, now=33.0)  # 10 m early -> 3 m
+    assert c == Callout("order", "Na sua melhor, você freou aqui. Freie 3 m mais tarde.",
+                        1, 2, 33.0)
+
+
+def test_no_order_after_damage_or_red_flag():
+    _, eng = engine_with(PROOF)
+    wing = (10,) + (0,) * 17
+    eng.on_state(tele(), status(), damage(components=wing), now=1.0)
+    assert exit_now(eng, bp=280).kind == "describe"
+    eng.on_state(tele(), status(), damage(brake=(0, 0, 20, 0)), now=2.0)
+    assert exit_now(eng, bp=280).kind == "describe"
+    eng.on_state(tele(), status(), damage(), now=3.0)
+    eng.on_event("RDFL")
+    assert exit_now(eng, bp=280).kind == "describe"
+    eng.on_event("SSTA")
+    assert exit_now(eng, bp=280).kind == "order"
+
+
+def test_no_order_without_known_damage_state():
+    _, eng = engine_with(PROOF, healthy=False)
+    assert exit_now(eng, bp=280).kind == "describe"
+
+
+def test_engine_wear_is_not_damage():
+    _, eng = engine_with(PROOF)
+    wear = (0,) * 10 + (15,) * 6 + (0, 0)  # MGU-H/ES/CE/ICE/MGU-K/TC wear
+    eng.on_state(tele(), status(), damage(components=wear), now=1.0)
+    assert exit_now(eng, bp=280).kind == "order"
+
+
+def test_order_not_repeated_for_two_laps():
+    store, eng = engine_with(PROOF)
+    assert exit_now(eng, bp=280).kind == "order"
+    assert exit_now(eng, bp=280).kind == "describe"  # same lap
+    t = lap(300, time_ms=90300)
+    store.add(KEY, t)
+    eng.on_lap_closed(t, True)
+    assert exit_now(eng, bp=280).kind == "describe"  # 1 lap later
+    store.add(KEY, t)
+    eng.on_lap_closed(t, True)
+    assert exit_now(eng, bp=280).kind == "order"     # 2 laps later
+    # Driver now matches the reference (within 3 m): no order.
+    store.add(KEY, t)
+    eng.on_lap_closed(t, True)
+    store.add(KEY, t)
+    eng.on_lap_closed(t, True)
+    c = exit_now(eng, bp=298)
+    assert c is None or c.kind != "order"
+
+
+def test_no_order_when_already_later_than_best():
+    _, eng = engine_with(PROOF)
+    c = exit_now(eng, bp=310)
+    assert c.kind == "describe"
+    assert c.text == "Curva 1: freou 10 m mais tarde que seu melhor."
+
+
+def test_no_order_after_two_consecutive_invalid_laps():
+    _, eng = engine_with(PROOF)
+    bad = lap(300, valid=False)
+    eng.on_lap_closed(bad, False)
+    assert exit_now(eng, bp=280).kind == "order"  # one invalid lap is fine
+    eng.on_lap_closed(bad, False)
+    eng.on_lap_closed(bad, False)
+    assert exit_now(eng, bp=280).kind == "describe"
+    eng.on_lap_closed(PROOF[0], True)
+    assert exit_now(eng, bp=280).kind == "order"
+
+
+def test_state_tyre_hot_and_fuel_low():
+    eng = RuleEngine(ReferenceStore())  # no lap history needed
+    out = eng.on_state(tele(surface=(90, 90, 110, 90)), status(), damage(), now=0.0)
+    assert len(out) == 1
+    assert out[0].kind == "state" and "FL" in out[0].text and out[0].priority == 1
+    assert out[0].corner is None and out[0].created_at == 0.0
+    # Same episode -> silent.
+    assert eng.on_state(tele(surface=(90, 90, 112, 90)), status(), damage(), 5.0) == []
+    # Cools down, heats again within 20 s of the last warning -> silent.
+    eng.on_state(tele(), status(), damage(), now=6.0)
+    assert eng.on_state(tele(surface=(90, 90, 110, 90)), status(), damage(), 10.0) == []
+    # Cools, heats again after the cool-down -> fires (new episode).
+    eng.on_state(tele(), status(), damage(), now=11.0)
+    again = eng.on_state(tele(surface=(90, 90, 110, 90)), status(), damage(), 25.0)
+    assert len(again) == 1 and "FL" in again[0].text
+    # Inner temperature and pressure are ignored.
+    hot_inner = make(CarTelemetry, tyre_surface=(90,) * 4, brake_temps=(500,) * 4,
+                     tyre_inner=(130,) * 4, tyre_pressure=(40.0,) * 4,
+                     surface_type=(0,) * 4)
+    assert eng.on_state(hot_inner, status(), damage(), 100.0) == []
+    # Rear-right wheel (index 1) is named RR.
+    rr = eng.on_state(tele(surface=(90, 120, 90, 90)), status(), damage(), 101.0)
+    assert len(rr) == 1 and "RR" in rr[0].text
+    # Fuel low and brake hot.
+    fuel = eng.on_state(tele(), status(fuel_laps=2.5), damage(), 200.0)
+    assert len(fuel) == 1 and fuel[0].kind == "state"
+    assert "2,5" in fuel[0].text
+    brake = eng.on_state(tele(brakes=(500, 500, 1100, 500)), status(fuel_laps=2.5),
+                         damage(), 201.0)
+    assert len(brake) == 1 and "FL" in brake[0].text and "Freio" in brake[0].text
+
+
+def test_new_setup_means_silent_again():
+    store, eng = engine_with(PROOF)
+    assert exit_now(eng, bp=280).kind == "order"
+    other = ("track", "other-setup", "dry")
+    eng.set_reference_key(other)
+    assert exit_now(eng, bp=280) is None
+    assert exit_now(eng, bp=308) is None
+    # Two laps on the new key: still silent; history did not carry over.
+    for t in PROOF[:2]:
+        store.add(other, t)
+        eng.on_lap_closed(t, True)
+    assert exit_now(eng, bp=280) is None
+    store.add(other, PROOF[2])
+    eng.on_lap_closed(PROOF[2], True)
+    assert exit_now(eng, bp=280).kind == "order"
+    # Setting the same key again does not reset.
+    eng.set_reference_key(other)
+    assert exit_now(eng, bp=308).kind == "describe"
