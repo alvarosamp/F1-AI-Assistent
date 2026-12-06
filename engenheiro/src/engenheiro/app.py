@@ -106,6 +106,20 @@ def _num(x):
     return x if math.isfinite(x) else None
 
 
+MAX_SPEED_POINTS = 200
+
+
+def _downsample(trace: LapTrace) -> tuple[list[int], list[int]]:
+    """Speed (km/h) by lap distance (m), at most MAX_SPEED_POINTS ints each."""
+    n = len(trace.speed_kph)
+    if n == 0:
+        return [], []
+    idx = np.unique(np.linspace(0, n - 1, min(n, MAX_SPEED_POINTS)).round().astype(int))
+    sp = np.nan_to_num(np.asarray(trace.speed_kph, dtype=float)[idx], nan=0.0)
+    ds = np.nan_to_num(np.asarray(trace.distance_m, dtype=float)[idx], nan=0.0)
+    return [int(round(v)) for v in sp], [int(round(v)) for v in ds]
+
+
 class Engineer:
     def __init__(self, speaker, *, client=None, out_dir: Path = Path("out"),
                  orders_enabled: bool = cfg.ORDERS_ENABLED,
@@ -360,7 +374,8 @@ class Engineer:
                            "lap_num": lap.lap_num if lap else None})
         if now - self._last_stats_pub >= STATS_PUBLISH_S:
             self._last_stats_pub = now
-            self._publish({"type": "stats", **self.stats})
+            self._publish({"type": "stats", **self.stats,
+                           "orders_enabled": self.orders_enabled})
 
     # --- laps and corners ----------------------------------------------------
     def _on_lap_closed(self, trace: LapTrace, lap_num: int) -> None:
@@ -375,8 +390,10 @@ class Engineer:
         self.stats["laps"] += 1
         corners = cmap.corners()
         times = {str(n): m.corner_time_ms for n, m in corner_metrics(trace, corners).items()}
+        speed, speed_dist = _downsample(trace)
         self._publish({"type": "lap", "lap_num": lap_num, "time_ms": int(trace.time_ms),
-                       "valid": bool(trace.valid), "corner_times": times})
+                       "valid": bool(trace.valid), "corner_times": times,
+                       "speed": speed, "speed_dist": speed_dist})
         if corners != before:
             self._publish({"type": "corners", "corners": [_corner_dict(c) for c in corners]})
         if trace.valid:
@@ -521,6 +538,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-voice", action="store_true",
                         help="sem áudio: imprime as frases no terminal")
         sp.add_argument("--out", default="out", help="pasta dos resumos")
+        sp.add_argument("--web", nargs="?", const=8765, type=int, default=None, metavar="PORT",
+                        help="painel web local (padrão 8765)")
+        sp.add_argument("--web-host", default="127.0.0.1",
+                        help="endereço do painel (0.0.0.0 expõe na rede, sem autenticação)")
 
     live = sub.add_parser("live", help="escuta o jogo ao vivo")
     live.add_argument("--port", type=int, default=20777)
@@ -536,7 +557,22 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _make_engineer(a) -> Engineer:
+def _start_web(a):
+    """Returns (hub, server) or (None, None) when --web was not given."""
+    if getattr(a, "web", None) is None:
+        return None, None
+    from .web import StateHub, start_in_thread
+    hub = StateHub()
+    srv = start_in_thread(hub, a.web, a.web_host)
+    host, port = srv.server_address[:2]
+    shown = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    print(f"Painel web: http://{shown}:{port}/", flush=True)
+    if a.web_host not in ("127.0.0.1", "localhost", "::1"):
+        print("AVISO: o painel não tem autenticação e está acessível na rede.", flush=True)
+    return hub, srv
+
+
+def _make_engineer(a, hub=None) -> Engineer:
     if a.no_voice:
         speaker, on_spoken = PrintSpeaker(), None
     else:
@@ -544,7 +580,7 @@ def _make_engineer(a) -> Engineer:
         speaker = MacSpeaker(voice=a.voice)
         on_spoken = lambda t: print(f"[engenheiro] {t}", flush=True)  # noqa: E731
     return Engineer(speaker, out_dir=Path(a.out), orders_enabled=a.orders,
-                    on_spoken=on_spoken,
+                    on_spoken=on_spoken, publish=hub.publish if hub else None,
                     on_summary=lambda t: print(f"\n=== Resumo ===\n{t}\n", flush=True))
 
 
@@ -567,7 +603,8 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             print("\nInterrompido.")
         return 0
-    eng = _make_engineer(a)
+    hub, srv = _start_web(a)
+    eng = _make_engineer(a, hub)
     try:
         if a.cmd == "live":
             print(f"Escutando UDP na porta {a.port} (ordens {'ligadas' if a.orders else 'desligadas'}). "
@@ -580,9 +617,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for now, data in replay(Path(a.path), a.mode):
                 eng.handle(now, data)
+            if srv is not None:  # keep the dashboard up after the replay ends
+                eng.join_workers(WORKER_JOIN_S)
+                print("Replay terminou; painel ativo. Ctrl+C para sair.", flush=True)
+                while True:
+                    time.sleep(3600)
     except KeyboardInterrupt:
         print("\nEncerrando...", flush=True)
     finally:
         eng.finish()
         _report(eng)
+        if srv is not None:
+            srv.shutdown()
+            srv.server_close()
     return 0
