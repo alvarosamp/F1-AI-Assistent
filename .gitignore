@@ -1,0 +1,9 @@
+.superpowers/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+out/
+*.bin
+!engenheiro/tests/data/*.bin
+.venv/
