@@ -2,19 +2,25 @@
 
 Wiring expected from the caller:
 - set_reference_key(key) whenever reference_key(session, setup) is known or
-  changes; a new key resets the per-corner history and order state, and the
-  engine is silent about corners until the store has ORDER_MIN_PROOF_LAPS
-  valid laps for that key.
-- set_corners(corner_map.corners()) after each CornerMap update; these are
-  the corners recorded by on_lap_closed.
-- on_lap_closed(trace, valid) for every closed lap (after store.add).
-- on_corner_exit(corner, partial_lap, now) when the car passes corner.exit_m.
+  changes; a new key resets the lap history and order state, and the engine
+  is silent about corners until the store has ORDER_MIN_PROOF_LAPS valid laps
+  for that key.
+- on_lap_closed(trace, valid) for every closed lap (after store.add). Valid
+  traces are KEPT (last PROOF_WINDOW_LAPS); nothing is pre-measured per corner.
+- on_corner_exit(corner, partial_lap, now) when the car passes corner.exit_m
+  (corner from CornerMap.corners(); partial_lap on the same 5 m grid).
 - on_state(telemetry, status, damage, now) on each state tick (any arg may be
   None if that packet has not arrived yet).
 - on_event(code) for event packets ("RDFL" blocks orders, "SSTA" clears it).
 
+All laps compared at a corner (current, reference, history) are timed over ONE
+shared stretch chosen at decision time: from the earliest brake onset among
+them to corner.exit_m. Timing each lap from its own brake point would hide
+the time lost by braking later and overshooting.
+
 Orders are only "brake later" and only under all safety rules (see
 _order_request). Unknown damage state (no CarDamage seen yet) blocks orders.
+Whenever an order is suppressed, last_block_reason says why (for logging).
 """
 from __future__ import annotations
 
@@ -25,15 +31,18 @@ from typing import Literal
 import numpy as np
 
 from . import config as cfg
-from .corners import Corner, corner_metrics
-from .laps import LapTrace, ReferenceStore
+from .corners import Corner
+from .laps import STEP_M, LapTrace, ReferenceStore
 from .packets import CarDamage, CarStatus, CarTelemetry
 
 WHEELS = ("RL", "RR", "FL", "FR")  # order of the 4-wheel arrays in the packets
-# CarDamage.components indices that are real damage/faults: wings (0-2), floor,
-# diffuser, sidepod, DRS fault, ERS fault, gearbox, engine, blown, seized.
-# 10-15 are power-unit WEAR, which grows in normal use and is not damage.
-DAMAGE_COMPONENTS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17)
+# CarDamage.components indices that are real damage/faults. 10-15 are
+# power-unit WEAR, which grows in normal use and is not damage.
+DAMAGE_COMPONENTS = {
+    0: "front_left_wing", 1: "front_right_wing", 2: "rear_wing", 3: "floor",
+    4: "diffuser", 5: "sidepod", 6: "drs_fault", 7: "ers_fault",
+    8: "gearbox", 9: "engine", 16: "engine_blown", 17: "engine_seized",
+}
 
 PRIORITY_STATE = 1
 PRIORITY_ORDER = 2
@@ -49,31 +58,45 @@ class Callout:
     created_at: float
 
 
-@dataclass
-class _Sample:
-    brake_m: float | None  # where this lap actually started braking
-    exit_kph: float
-    time_ms: int
-
-
 def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
-    d = trace.distance_m
-    m = ((d >= corner.brake_start_m - cfg.BRAKE_SEARCH_M) & (d <= corner.apex_m)
-         & (trace.brake >= cfg.BRAKE_ON))
-    idx = np.flatnonzero(m)
-    return float(d[idx[0]]) if len(idx) else None
-
-
-def _sample(trace: LapTrace, corner: Corner) -> _Sample | None:
-    d = trace.distance_m
-    if len(d) == 0 or d[-1] < corner.exit_m:
-        return None  # lap does not cover this corner (yet)
-    lo = int(np.searchsorted(d, corner.brake_start_m))
-    hi = int(np.searchsorted(d, corner.exit_m))
-    if not np.all(np.isfinite(trace.speed_kph[lo:hi + 1])):
+    """True brake onset in [brake_start_m - BRAKE_SEARCH_M, apex_m]: the first
+    bin with brake >= BRAKE_ON whose previous bin is also in the window and
+    has brake < BRAKE_ON. If the brake is already on when the window opens
+    (trail braking, or braking far earlier) there is no onset: None."""
+    d, b = trace.distance_m, trace.brake
+    lo = corner.brake_start_m - cfg.BRAKE_SEARCH_M
+    idx = np.flatnonzero((d >= lo) & (d <= corner.apex_m) & (b >= cfg.BRAKE_ON))
+    if not len(idx):
         return None
-    m = corner_metrics(trace, [corner])[corner.number]
-    return _Sample(_brake_point(trace, corner), m.exit_speed_kph, m.corner_time_ms)
+    i = int(idx[0])
+    if i == 0 or d[i - 1] < lo or b[i - 1] >= cfg.BRAKE_ON:
+        return None
+    return float(d[i])
+
+
+def _covers(trace: LapTrace, end_m: float) -> bool:
+    return len(trace.distance_m) > 0 and trace.distance_m[-1] >= end_m
+
+
+def _time_ms(trace: LapTrace, start_m: float, end_m: float) -> int | None:
+    """Estimated time over [start_m, end_m] (sum of 5 m / v, v floored at
+    1 km/h, as corner_metrics). None if not covered or not finite."""
+    if not _covers(trace, end_m):
+        return None
+    d = trace.distance_m
+    lo = int(np.searchsorted(d, start_m))
+    hi = int(np.searchsorted(d, end_m))
+    v = trace.speed_kph[lo:hi + 1]
+    if not np.all(np.isfinite(v)):
+        return None
+    return int(round(float(np.sum(STEP_M / (np.maximum(v, 1.0) / 3.6))) * 1000.0))
+
+
+def _speed_at(trace: LapTrace, x_m: float) -> float | None:
+    if not _covers(trace, x_m):
+        return None
+    v = float(trace.speed_kph[int(np.searchsorted(trace.distance_m, x_m))])
+    return v if math.isfinite(v) else None
 
 
 def _fmt(x: float) -> str:
@@ -84,17 +107,17 @@ class RuleEngine:
     def __init__(self, store: ReferenceStore) -> None:
         self._store = store
         self._key: tuple | None = None
-        self._corners: list[Corner] = []
         self._laps_closed = 0
         self._invalid_run = 0
         self._red_flag = False
         self._damage: CarDamage | None = None
         self._armed: dict[tuple, bool] = {}
         self._last_fire: dict[tuple, float] = {}
+        self.last_block_reason: str | None = None
         self._reset_history()
 
     def _reset_history(self) -> None:
-        self._history: dict[int, list[_Sample]] = {}
+        self._traces: list[LapTrace] = []
         self._last_order_lap: dict[int, int] = {}
 
     # --- inputs --------------------------------------------------------------
@@ -102,9 +125,6 @@ class RuleEngine:
         if key != self._key:
             self._key = key
             self._reset_history()
-
-    def set_corners(self, corners: list[Corner]) -> None:
-        self._corners = list(corners)
 
     def on_event(self, code: str) -> None:
         if code == "RDFL":
@@ -118,37 +138,34 @@ class RuleEngine:
             self._invalid_run += 1
             return
         self._invalid_run = 0
-        for c in self._corners:
-            s = _sample(trace, c)
-            if s is not None and s.brake_m is not None:
-                h = self._history.setdefault(c.number, [])
-                h.append(s)
-                del h[:-cfg.PROOF_WINDOW_LAPS]
+        self._traces.append(trace)
+        del self._traces[:-cfg.PROOF_WINDOW_LAPS]
 
     # --- corner callouts -----------------------------------------------------
     def on_corner_exit(self, corner: Corner, current_lap: LapTrace,
                        now: float) -> Callout | None:
+        self.last_block_reason = None
         if self._key is None or self._store.valid_count(self._key) < cfg.ORDER_MIN_PROOF_LAPS:
             return None  # still learning this track/setup: silent about corners
         best = self._store.best(self._key)
-        if best is None:
+        if best is None or not _covers(current_lap, corner.exit_m) \
+                or not _covers(best, corner.exit_m):
             return None
-        cur = _sample(current_lap, corner)
-        ref = _sample(best, corner)
-        if cur is None or ref is None:
-            return None
-        req = self._order_request(corner, cur, ref)
+        cur_bp = _brake_point(current_lap, corner)
+        ref_bp = _brake_point(best, corner)
+        req = self._order_request(corner, current_lap, cur_bp, ref_bp)
         if req is not None:
             self._last_order_lap[corner.number] = self._laps_closed
             return Callout("order", f"Na sua melhor, você freou aqui. Freie {req} m mais tarde.",
                            corner.number, PRIORITY_ORDER, now)
-        return self._describe(corner, cur, ref, now)
+        return self._describe(corner, current_lap, best, cur_bp, ref_bp, now)
 
-    def _describe(self, corner: Corner, cur: _Sample, ref: _Sample,
+    def _describe(self, corner: Corner, cur: LapTrace, ref: LapTrace,
+                  cur_bp: float | None, ref_bp: float | None,
                   now: float) -> Callout | None:
-        db = (cur.brake_m - ref.brake_m
-              if cur.brake_m is not None and ref.brake_m is not None else 0.0)
-        de = cur.exit_kph - ref.exit_kph
+        db = cur_bp - ref_bp if cur_bp is not None and ref_bp is not None else 0.0
+        ce, re_ = _speed_at(cur, corner.exit_m), _speed_at(ref, corner.exit_m)
+        de = ce - re_ if ce is not None and re_ is not None else 0.0
         sb = abs(db) / cfg.MIN_BRAKE_DELTA_M if abs(db) >= cfg.MIN_BRAKE_DELTA_M else 0.0
         se = abs(de) / cfg.MIN_EXIT_DELTA_KPH if abs(de) >= cfg.MIN_EXIT_DELTA_KPH else 0.0
         if sb == 0.0 and se == 0.0:
@@ -161,47 +178,72 @@ class RuleEngine:
             text = f"Saída da {corner.number}: {round(abs(de))} km/h {word}."
         return Callout("describe", text, corner.number, PRIORITY_DESCRIBE, now)
 
-    def _order_request(self, corner: Corner, cur: _Sample, ref: _Sample) -> int | None:
-        """Meters to ask for ("brake later"), or None if ANY safety rule fails."""
-        if self._blocked() or cur.brake_m is None or ref.brake_m is None:
-            return None
-        gap = ref.brake_m - cur.brake_m
-        if gap < cfg.MIN_BRAKE_DELTA_M:
-            return None  # already equal to (or later than) the best lap
+    def _order_request(self, corner: Corner, cur: LapTrace, cur_bp: float | None,
+                       ref_bp: float | None) -> int | None:
+        """Meters to ask for ("brake later"), or None if ANY safety rule fails
+        (the reason is left in last_block_reason)."""
+        reason = self._block_reason()
+        if reason is None and (cur_bp is None or ref_bp is None):
+            reason = "no brake point"
+        if reason is None and ref_bp - cur_bp < cfg.MIN_BRAKE_DELTA_M:
+            reason = "already at or later than best"
         last = self._last_order_lap.get(corner.number)
-        if last is not None and self._laps_closed - last < cfg.ORDER_REPEAT_LAPS:
+        if reason is None and last is not None \
+                and self._laps_closed - last < cfg.ORDER_REPEAT_LAPS:
+            reason = "repeat window"
+        if reason is None and not self._proven(corner, cur, cur_bp, ref_bp):
+            reason = "no proof"
+        self.last_block_reason = reason
+        if reason is not None:
             return None
-        if not self._proven(corner.number, cur):
-            return None
-        # round half up (Python's round() is banker's: 4.5 -> 4, 1.5 -> 2)
-        return max(1, math.floor(min(cfg.ORDER_FRACTION * gap, cfg.ORDER_MAX_M) + 0.5))
+        gap = ref_bp - cur_bp
+        # floor: never ask for more than ORDER_FRACTION of the gap
+        return max(1, math.floor(min(cfg.ORDER_FRACTION * gap, cfg.ORDER_MAX_M)))
 
-    def _proven(self, number: int, cur: _Sample) -> bool:
-        """Proof in the driver's own valid laps that braking later here is faster:
+    def _proven(self, corner: Corner, cur: LapTrace, cur_bp: float,
+                ref_bp: float) -> bool:
+        """Proof in the driver's own valid laps that braking later here is faster.
+        Every lap is timed over the SAME stretch: earliest brake onset among
+        current, reference and history laps -> corner.exit_m. Needs
         >= ORDER_MIN_PROOF_LAPS laps that braked later than now (by at least
-        MIN_BRAKE_DELTA_M) each beat the corner time of EVERY earlier-braking
-        lap (current lap included), and the best corner time of all recorded
-        laps came from a later-braking lap."""
-        hist = self._history.get(number, [])
-        cut = cur.brake_m + cfg.MIN_BRAKE_DELTA_M
-        later = [h for h in hist if h.brake_m >= cut]
-        earlier_best = min([h.time_ms for h in hist if h.brake_m < cut] + [cur.time_ms])
-        proof = [h for h in later if h.time_ms < earlier_best]
-        if len(proof) < cfg.ORDER_MIN_PROOF_LAPS:
+        MIN_BRAKE_DELTA_M) each faster than EVERY other lap (earlier-braking
+        laps, laps without a clear onset, and the current lap), and the
+        fastest of all those laps must be a later-braking one."""
+        hist = [(t, _brake_point(t, corner)) for t in self._traces
+                if _covers(t, corner.exit_m)]
+        start = min([cur_bp, ref_bp] + [bp for _, bp in hist if bp is not None])
+        end = corner.exit_m
+        cur_t = _time_ms(cur, start, end)
+        if cur_t is None:
             return False
-        fastest = min(hist, key=lambda h: h.time_ms)
-        return fastest.brake_m >= cut
+        cut = cur_bp + cfg.MIN_BRAKE_DELTA_M
+        later, others = [], [cur_t]
+        for t, bp in hist:
+            tm = _time_ms(t, start, end)
+            if tm is None:
+                continue
+            (later if bp is not None and bp >= cut else others).append(tm)
+        others_best = min(others)
+        proof = [tm for tm in later if tm < others_best]
+        return len(proof) >= cfg.ORDER_MIN_PROOF_LAPS and min(later) < others_best
 
-    def _blocked(self) -> bool:
-        if self._red_flag or self._invalid_run >= 2:
-            return True
+    def _block_reason(self) -> str | None:
+        if self._red_flag:
+            return "red flag"
+        if self._invalid_run >= 2:
+            return "two invalid laps"
         dmg = self._damage
         if dmg is None:
-            return True  # damage state unknown: never order blind
-        return (any(dmg.components[i] > 0 for i in DAMAGE_COMPONENTS
-                    if i < len(dmg.components))
-                or any(x > 0 for x in dmg.tyre_damage)
-                or any(x > 0 for x in dmg.brake_damage))
+            return "damage unknown"  # never order blind
+        for i, name in DAMAGE_COMPONENTS.items():
+            if i < len(dmg.components) and dmg.components[i] > 0:
+                return f"damage: {name}"
+        for i, w in enumerate(WHEELS):
+            if dmg.tyre_damage[i] > 0:
+                return f"damage: tyre {w}"
+            if dmg.brake_damage[i] > 0:
+                return f"damage: brake {w}"
+        return None
 
     # --- state callouts ------------------------------------------------------
     def on_state(self, telemetry: CarTelemetry | None, status: CarStatus | None,
@@ -220,8 +262,9 @@ class RuleEngine:
                             f"Freio {w} quente: {t} graus.", now)
         if status is not None:
             f = status.fuel_remaining_laps
-            self._check(out, ("fuel",), f < cfg.FUEL_LAPS_WARN,
-                        f"Combustível baixo: {_fmt(f)} voltas.", now)
+            if f >= 0:  # negative = unknown/meaningless MFD value: no warning
+                self._check(out, ("fuel",), f < cfg.FUEL_LAPS_WARN,
+                            f"Combustível baixo: {_fmt(f)} voltas.", now)
         return out
 
     def _check(self, out: list[Callout], key: tuple, over: bool, text: str,

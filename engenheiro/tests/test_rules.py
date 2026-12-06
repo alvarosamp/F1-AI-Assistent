@@ -2,7 +2,7 @@ from dataclasses import fields
 
 import numpy as np
 
-from engenheiro.corners import Corner
+from engenheiro.corners import Corner, CornerMap
 from engenheiro.laps import STEP_M, LapTrace, ReferenceStore
 from engenheiro.packets import CarDamage, CarStatus, CarTelemetry
 from engenheiro.rules import Callout, RuleEngine
@@ -63,7 +63,6 @@ def engine_with(laps, key=KEY, healthy=True):
     store = ReferenceStore()
     eng = RuleEngine(store)
     eng.set_reference_key(key)
-    eng.set_corners([C1])
     if healthy:
         eng.on_state(tele(), status(), damage(), now=0.0)
     for t in laps:
@@ -251,3 +250,66 @@ def test_new_setup_means_silent_again():
     # Setting the same key again does not reset.
     eng.set_reference_key(other)
     assert exit_now(eng, bp=308).kind == "describe"
+
+
+def real_map_engine(late_vmin):
+    """Wire the REAL CornerMap: 3 laps braking at 300 m, then one braking at
+    280 m (80 km/h minimum) closed last, so the map's window starts at 280 m."""
+    late = [lap(300, vmin=late_vmin, time_ms=90000 + i) for i in range(3)]
+    early = lap(280, vmin=80, time_ms=91000)
+    store, cm = ReferenceStore(), CornerMap()
+    eng = RuleEngine(store)
+    eng.set_reference_key(KEY)
+    eng.on_state(tele(), status(), damage(), 0.0)
+    for t in late + [early]:
+        store.add(KEY, t)
+        cm.update(t)
+        eng.on_lap_closed(t, True)
+    corner = cm.corners()[0]
+    return eng.on_corner_exit(corner, lap(280, vmin=80, upto=500), 10.0)
+
+
+def test_late_braking_but_slower_gives_no_order_with_real_corner_map():
+    for vmin in (65, 70):  # later braking overshoots: slower over the same stretch
+        c = real_map_engine(vmin)
+        assert c is not None and c.kind == "describe"
+        assert c.text == "Curva 1: freou 20 m mais cedo que seu melhor."
+
+
+def test_late_braking_and_faster_gives_order_with_real_corner_map():
+    c = real_map_engine(80)
+    assert c.kind == "order"
+    assert c.text == "Na sua melhor, você freou aqui. Freie 5 m mais tarde."
+
+
+def test_order_request_rounds_down():
+    _, eng = engine_with(PROOF)
+    c = exit_now(eng, bp=295)  # 5 m gap -> 1.5 -> 1 m (never above 30%)
+    assert c.text == "Na sua melhor, você freou aqui. Freie 1 m mais tarde."
+
+
+def test_no_brake_onset_when_already_braking_at_window_start():
+    _, eng = engine_with(PROOF)
+    # Brakes from 200 m: brake already on when the 60 m search window opens
+    # (240 m), so there is no true onset in the window -> no brake point.
+    c = exit_now(eng, bp=200)
+    assert c is None or c.kind != "order"
+    assert eng.last_block_reason == "no brake point"
+
+
+def test_block_reason_is_recorded():
+    _, eng = engine_with(PROOF)
+    eng.on_state(tele(), status(), damage(components=(10,) + (0,) * 17), now=1.0)
+    exit_now(eng, bp=280)
+    assert eng.last_block_reason == "damage: front_left_wing"
+    eng.on_state(tele(), status(), damage(brake=(0, 0, 20, 0)), now=2.0)
+    exit_now(eng, bp=280)
+    assert eng.last_block_reason == "damage: brake FL"
+    eng.on_state(tele(), status(), damage(), now=3.0)
+    assert exit_now(eng, bp=280).kind == "order"
+    assert eng.last_block_reason is None
+
+
+def test_negative_fuel_laps_is_unknown():
+    eng = RuleEngine(ReferenceStore())
+    assert eng.on_state(tele(), status(fuel_laps=-1.2), damage(), 0.0) == []
