@@ -59,19 +59,36 @@ class Callout:
 
 
 def _brake_point(trace: LapTrace, corner: Corner) -> float | None:
-    """True brake onset in [brake_start_m - BRAKE_SEARCH_M, apex_m]: the first
-    bin with brake >= BRAKE_ON whose previous bin is also in the window and
-    has brake < BRAKE_ON. If the brake is already on when the window opens
-    (trail braking, or braking far earlier) there is no onset: None."""
+    """Onset of THIS corner's braking (brake >= BRAKE_ON), or None.
+
+    - If the brake is on at corner.brake_start_m, the answer is the onset of
+      that same continuous run, which must lie within BRAKE_SEARCH_M before
+      brake_start_m (else trail braking from earlier / braking far too early:
+      None).
+    - If the brake is off there, the answer is the first onset after
+      brake_start_m (driver braked later than the map's lap), up to the apex.
+      If a run was still on within BRAKE_REENTRY_M before brake_start_m
+      (brake released just before and re-applied) it is ambiguous: None.
+    An earlier, separate run (e.g. the first corner of a chicane) that ended
+    before brake_start_m is never taken as this corner's brake point.
+    """
     d, b = trace.distance_m, trace.brake
-    lo = corner.brake_start_m - cfg.BRAKE_SEARCH_M
-    idx = np.flatnonzero((d >= lo) & (d <= corner.apex_m) & (b >= cfg.BRAKE_ON))
-    if not len(idx):
+    on = b >= cfg.BRAKE_ON
+    k = int(np.searchsorted(d, corner.brake_start_m))
+    if k >= len(d):
         return None
-    i = int(idx[0])
-    if i == 0 or d[i - 1] < lo or b[i - 1] >= cfg.BRAKE_ON:
+    if on[k]:
+        j = k
+        while j > 0 and on[j - 1]:
+            j -= 1
+        if j == 0 or d[j] < corner.brake_start_m - cfg.BRAKE_SEARCH_M:
+            return None
+        return float(d[j])
+    back = (d >= corner.brake_start_m - cfg.BRAKE_REENTRY_M) & (d < corner.brake_start_m)
+    if np.any(on & back):
         return None
-    return float(d[i])
+    after = np.flatnonzero(on & (d > corner.brake_start_m) & (d <= corner.apex_m))
+    return float(d[after[0]]) if len(after) else None
 
 
 def _covers(trace: LapTrace, end_m: float) -> bool:

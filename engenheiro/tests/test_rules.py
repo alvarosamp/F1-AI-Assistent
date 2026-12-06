@@ -2,10 +2,10 @@ from dataclasses import fields
 
 import numpy as np
 
-from engenheiro.corners import Corner, CornerMap
+from engenheiro.corners import Corner, CornerMap, detect_corners
 from engenheiro.laps import STEP_M, LapTrace, ReferenceStore
 from engenheiro.packets import CarDamage, CarStatus, CarTelemetry
-from engenheiro.rules import Callout, RuleEngine
+from engenheiro.rules import Callout, RuleEngine, _brake_point
 
 N = 200  # 1000 m
 KEY = ("track", "setup", "dry")
@@ -313,3 +313,56 @@ def test_block_reason_is_recorded():
 def test_negative_fuel_laps_is_unknown():
     eng = RuleEngine(ReferenceStore())
     assert eng.on_state(tele(), status(fuel_laps=-1.2), damage(), 0.0) == []
+
+
+def chicane(bp1, time_ms=90000, upto=None):
+    """Two close corners: C1 braked from bp1 for 15 m (300 -> 200 km/h),
+    partial recovery, then C2 braked from 300 m to 380 m (80 km/h)."""
+    d = np.arange(N) * float(STEP_M)
+    v, br, th = np.full(N, 300.0), np.zeros(N), np.ones(N)
+    for i, x in enumerate(d):
+        if bp1 <= x <= bp1 + 15:
+            v[i], br[i], th[i] = 300 - 100 * (x - bp1) / 15, 1.0, 0.0
+        elif bp1 + 15 < x < 300:
+            v[i] = 200 + 40 * (x - bp1 - 15) / (300 - bp1 - 15)
+        elif 300 <= x <= 380:
+            v[i], br[i], th[i] = 240 + (80 - 240) * (x - 300) / 80, 1.0, 0.0
+        elif 380 < x <= 480:
+            v[i], th[i] = 80 + 120 * (x - 380) / 100, 0.5
+        elif 480 < x <= 580:
+            v[i] = 200 + (x - 480)
+    if upto is not None:
+        k = int(upto // STEP_M) + 1
+        d, v, br, th = d[:k], v[:k], br[:k], th[:k]
+    return LapTrace(d, v, br, th, time_ms, True)
+
+
+def test_chicane_previous_corner_braking_is_not_this_corners_brake_point():
+    corners = detect_corners(chicane(250))
+    assert len(corners) == 2
+    c2 = corners[-1]
+    assert c2.brake_start_m == 300.0
+    assert _brake_point(chicane(250), c2) == 300.0
+    assert _brake_point(chicane(245), c2) == 300.0
+    store = ReferenceStore()
+    eng = RuleEngine(store)
+    eng.set_reference_key(KEY)
+    eng.on_state(tele(), status(), damage(), 0.0)
+    for i in range(3):
+        t = chicane(255, time_ms=90000 + i)
+        store.add(KEY, t)
+        eng.on_lap_closed(t, True)
+    c = eng.on_corner_exit(c2, chicane(245, upto=490), 10.0)
+    assert c is None or c.kind != "order"
+
+
+def test_brake_point_single_corner_onset():
+    assert _brake_point(lap(285), C1) == 285.0   # earlier than the map's 300 m
+    assert _brake_point(lap(300), C1) == 300.0
+    assert _brake_point(lap(310), C1) == 310.0   # later than the map's 300 m
+    assert _brake_point(lap(250), C1) == 250.0   # 50 m early: still in window
+
+
+def test_brake_point_none_when_trail_braking_into_corner():
+    # Brake already on since 200 m (before the 60 m window) through 300 m.
+    assert _brake_point(lap(200), C1) is None
