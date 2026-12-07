@@ -5,70 +5,98 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Engenheiro F1 25</title>
 <style>
-:root{--bg:#0e1116;--card:#171c24;--line:#2a313c;--fg:#e8edf3;--dim:#8b96a5;--ok:#2ecc71;--bad:#e74c3c;--cur:#35c3ff;--best:#f5b301;--warn:#ff9f1a}
+:root{
+  --bg:#0a0a0f;--card:#12121a;--card2:#16161f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);
+  --fg:#f4f4f6;--dim:#9a9aa5;--faint:#6a6a76;
+  --accent:#e10600;--accent-dim:#8a0400;
+  --ok:#2ecc71;--bad:#e74c3c;--cur:#35c3ff;--best:#f5b301;--warn:#ff9f1a
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);font-size:22px}
-header .dot{display:inline-block;width:16px;height:16px;border-radius:50%;background:var(--bad);margin-right:8px;vertical-align:-1px}
-header .dot.on{background:var(--ok)}
-header .dim{color:var(--dim)}
-main{display:grid;gap:14px;padding:14px;grid-template-columns:repeat(12,1fr)}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
-h2{margin:0 0 8px;font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:600}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,sans-serif;font-feature-settings:'tnum' 1}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2e2e3a;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+header{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;padding:14px 22px;border-bottom:1px solid var(--line);
+  position:sticky;top:0;background:rgba(10,10,15,.85);backdrop-filter:blur(8px);z-index:10}
+header .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;letter-spacing:-.01em;margin-right:8px}
+header .brand .ico{font-size:22px;line-height:1}
+header .badge{display:inline-flex;align-items:center;gap:7px;background:var(--card2);border:1px solid var(--line);
+  border-radius:999px;padding:5px 12px 5px 9px;font-size:13px;font-weight:600}
+header .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 3px rgba(231,76,60,.15)}
+header .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(46,204,113,.18)}
+header .meta{color:var(--dim);font-size:13px;font-weight:500}
+header .meta b{color:var(--fg);font-weight:600}
+main{display:grid;gap:14px;padding:16px;grid-template-columns:repeat(12,1fr);max-width:1400px;margin:0 auto}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;min-width:0;
+  transition:border-color .15s}
+section:hover{border-color:var(--line2)}
+h2{margin:0 0 12px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700;
+  display:flex;align-items:center;gap:6px}
 .w12{grid-column:span 12}.w8{grid-column:span 8}.w6{grid-column:span 6}.w4{grid-column:span 4}.w3{grid-column:span 3}
 @media(max-width:1000px){.w8,.w6,.w4,.w3{grid-column:span 12}}
-#say{font-size:clamp(28px,4.2vw,56px);font-weight:700;line-height:1.15;min-height:1.2em}
-#sayage{color:var(--dim);font-size:18px;margin-top:6px}
+#say{font-size:clamp(26px,3.6vw,46px);font-weight:800;line-height:1.15;min-height:1.2em;letter-spacing:-.01em}
+#sayage{color:var(--faint);font-size:13px;margin-top:8px;font-weight:500}
 ul{list-style:none;margin:0;padding:0}
-li{padding:5px 0;border-top:1px solid var(--line)}
+li{padding:7px 0;border-top:1px solid var(--line);font-size:14px}
 li:first-child{border-top:0}
-li.sup{color:var(--dim);font-style:italic}
-.tag{display:inline-block;font-size:12px;border-radius:4px;padding:1px 6px;margin-right:6px;background:#2a313c;color:var(--dim)}
-.tag.spoken{background:#173a26;color:var(--ok)}
-.big{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}
-.row{display:flex;gap:24px;flex-wrap:wrap;align-items:baseline}
+li.sup{color:var(--faint);font-style:italic}
+.tag{display:inline-block;font-size:11px;font-weight:700;border-radius:5px;padding:2px 7px;margin-right:7px;
+  background:rgba(255,255,255,.06);color:var(--dim);letter-spacing:.02em}
+.tag.spoken{background:rgba(46,204,113,.15);color:var(--ok)}
+.big{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:baseline}
 .pos{color:var(--bad)}.neg{color:var(--ok)}
-canvas{width:100%;height:340px;display:block;background:#10141a;border-radius:6px}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th,td{text-align:right;padding:4px 8px;border-top:1px solid var(--line)}
-th{color:var(--dim);font-weight:600;font-size:13px}
-td:first-child,th:first-child{text-align:left}
-.gauges{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px}
-.gv{font-size:54px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
-.gl{color:var(--dim);font-size:13px;text-transform:uppercase}
-.bar{height:22px;background:#10141a;border-radius:5px;overflow:hidden;margin-top:4px}
-.bar>i{display:block;height:100%;width:0}
-#bt>i{background:var(--ok)}#bb>i{background:var(--bad)}
-#sumtxt{white-space:pre-wrap;font-size:18px}
-.pill{background:#10141a;border:1px solid var(--line);border-radius:8px;padding:6px 12px}
-.pill.hot{border-color:var(--bad);color:var(--bad);font-weight:700}
-.st{display:flex;flex-wrap:wrap;gap:6px 22px}
+canvas{width:100%;height:340px;display:block;background:#0c0c13;border-radius:10px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{text-align:right;padding:6px 8px;border-top:1px solid var(--line)}
+th{color:var(--faint);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+td:first-child,th:first-child{text-align:left;font-weight:600}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}
+.gv{font-size:46px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.02em}
+.gl{color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:700;margin-bottom:4px}
+.bar{height:20px;background:#0c0c13;border-radius:6px;overflow:hidden;margin-top:4px;border:1px solid var(--line)}
+.bar>i{display:block;height:100%;width:0;transition:width .12s linear}
+#bt>i{background:linear-gradient(90deg,#1f9d4d,var(--ok))}
+#bb>i{background:linear-gradient(90deg,#a81f12,var(--accent))}
+#sumtxt{white-space:pre-wrap;font-size:15px;color:var(--dim);line-height:1.6}
+.pill{background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:7px 13px;font-size:13px;font-weight:600;color:var(--dim)}
+.pill.hot{border-color:var(--bad);color:var(--bad);background:rgba(231,76,60,.08)}
+.st{display:flex;flex-wrap:wrap;gap:8px 12px}
+.legend{font-size:12px;font-weight:600}
+.legend .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.statrow{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px;color:var(--dim)}
+.statrow b{color:var(--fg);font-weight:700}
 </style>
 </head>
 <body>
 <header>
-  <span><span class="dot" id="dot"></span><span id="conn">conectando...</span></span>
-  <span id="track">Pista: -</span>
-  <span id="sess" class="dim">Sessão: -</span>
+  <span class="brand"><span class="ico">🏎️</span>Engenheiro F1 25</span>
+  <span class="badge"><span class="dot" id="dot"></span><span id="conn">conectando...</span></span>
+  <span class="meta" id="track">Pista: -</span>
+  <span class="meta" id="sess">Sessão: -</span>
 </header>
 <main>
-  <section class="w8"><h2>Última fala do engenheiro</h2><div id="say">-</div><div id="sayage"></div></section>
-  <section class="w4"><h2>Últimas falas</h2><ul id="callouts"></ul></section>
+  <section class="w8"><h2>🗣️ Última fala do engenheiro</h2><div id="say">-</div><div id="sayage"></div></section>
+  <section class="w4"><h2>📋 Últimas falas</h2><ul id="callouts"></ul></section>
 
   <section class="w4">
-    <h2>Voltas</h2>
+    <h2>🏁 Voltas</h2>
     <div class="row"><div><div class="gl">volta atual</div><div class="big" id="curlap">-</div></div>
     <div><div class="gl">última</div><div class="big" id="lastlap">-</div></div></div>
-    <div class="gl" style="margin-top:6px">última válida vs melhor: <span id="delta" style="font-size:22px">-</span></div>
-    <ul id="laps" style="margin-top:8px"></ul>
+    <div class="gl" style="margin-top:10px">última válida vs melhor</div>
+    <div style="font-size:22px;font-weight:800" id="delta">-</div>
+    <ul id="laps" style="margin-top:10px"></ul>
   </section>
   <section class="w8">
-    <h2>Velocidade x distância (<span style="color:var(--cur)">atual</span> / <span style="color:var(--best)">melhor</span>)</h2>
+    <h2>📈 Velocidade x distância
+      <span class="legend" style="margin-left:auto"><span class="sw" style="background:var(--cur)"></span>atual
+      &nbsp;&nbsp;<span class="sw" style="background:var(--best)"></span>melhor</span>
+    </h2>
     <canvas id="chart" width="1000" height="340"></canvas>
   </section>
 
   <section class="w4">
-    <h2>Ao vivo</h2>
+    <h2>⚡ Ao vivo</h2>
     <div class="gauges">
       <div><div class="gl">velocidade km/h</div><div class="gv" id="gspeed">-</div></div>
       <div><div class="gl">marcha</div><div class="gv" id="ggear">-</div></div>
@@ -77,12 +105,12 @@ td:first-child,th:first-child{text-align:left}
     </div>
   </section>
   <section class="w4">
-    <h2>Curvas aprendidas</h2>
+    <h2>🧠 Curvas aprendidas</h2>
     <table><thead><tr><th>Curva</th><th>Freada (m)</th><th>V mín (km/h)</th></tr></thead><tbody id="corners"></tbody></table>
   </section>
   <section class="w4">
-    <h2>Status</h2>
-    <div class="st">
+    <h2>📡 Status</h2>
+    <div class="statrow">
       <div>Ordens: <b id="orders">-</b></div>
       <div>Pacotes/s: <b id="pps">-</b></div>
       <div>Erros: <b id="errs">-</b></div>
@@ -91,10 +119,10 @@ td:first-child,th:first-child{text-align:left}
   </section>
 
   <section class="w12">
-    <h2>Carro (freios, pneus, combustível)</h2>
+    <h2>🔧 Carro (freios, pneus, combustível)</h2>
     <div class="st" id="car"></div>
   </section>
-  <section class="w12"><h2>Resumo do engenheiro (LLM)</h2><div id="sumtxt">aguardando 5 voltas válidas</div></section>
+  <section class="w12"><h2>📝 Resumo do engenheiro (LLM)</h2><div id="sumtxt">aguardando 5 voltas válidas</div></section>
 </main>
 <script>
 "use strict";
@@ -297,16 +325,16 @@ function drawChart() {
   maxV = Math.ceil(maxV / 50) * 50;
   var X = function (d) { return L + (w - L - R) * d / maxD; };
   var Y = function (v) { return T + (h - T - B) * (1 - v / maxV); };
-  g.font = (12 * dpr) + "px system-ui"; g.fillStyle = "#8b96a5"; g.strokeStyle = "#2a313c"; g.lineWidth = 1;
+  g.font = (12 * dpr) + "px system-ui"; g.fillStyle = "#6a6a76"; g.strokeStyle = "rgba(255,255,255,.06)"; g.lineWidth = 1;
   for (var v = 0; v <= maxV; v += 50) {
     g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - R, Y(v)); g.stroke();
     g.fillText(String(v), 6 * dpr, Y(v) + 4 * dpr);
   }
   S.corners.forEach(function (c) {
     var x = X(c.apex_m !== undefined ? c.apex_m : c.brake_start_m);
-    g.strokeStyle = "#3a4452"; g.setLineDash([4 * dpr, 4 * dpr]);
+    g.strokeStyle = "rgba(255,255,255,.12)"; g.setLineDash([4 * dpr, 4 * dpr]);
     g.beginPath(); g.moveTo(X(c.brake_start_m), T); g.lineTo(X(c.brake_start_m), h - B); g.stroke();
-    g.setLineDash([]); g.fillStyle = "#8b96a5"; g.fillText("C" + c.number, x - 8 * dpr, h - 8 * dpr);
+    g.setLineDash([]); g.fillStyle = "#6a6a76"; g.fillText("C" + c.number, x - 8 * dpr, h - 8 * dpr);
   });
   function line(pts, color, width) {
     if (!pts.length) return;
