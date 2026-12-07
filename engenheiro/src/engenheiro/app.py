@@ -281,6 +281,7 @@ class Engineer:
             self._tracker.reset(self.corner_map.corners())
         elif code == "RDFL":
             self.engine.on_event(code)
+            self.queue.clear()
         elif code == "SSTA":
             self.engine.on_event(code)
             self._new_session()

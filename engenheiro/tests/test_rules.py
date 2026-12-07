@@ -111,7 +111,7 @@ def test_order_requires_proof_and_is_capped_at_5m():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=280)  # 20 m early -> 30% = 6 m -> capped at 5 m
     assert c.kind == "order"
-    assert c.text == "Melhor volta: freie 5 m mais tarde."
+    assert c.text == "Melhor: freou aqui, freie 5 m mais tarde."
     # Later braking that was SLOWER (deeper minimum) is no proof.
     slow = [lap(300, vmin=40, time_ms=90000), lap(300, vmin=40, time_ms=90100),
             lap(300, vmin=40, time_ms=90200)]
@@ -131,7 +131,7 @@ def test_no_order_when_fewer_than_three_proof_laps():
 def test_order_text_cites_best_lap():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=290, now=33.0)  # 10 m early -> 3 m
-    assert c == Callout("order", "Melhor volta: freie 3 m mais tarde.",
+    assert c == Callout("order", "Melhor: freou aqui, freie 3 m mais tarde.",
                         1, 2, 33.0)
 
 
@@ -284,13 +284,13 @@ def test_late_braking_but_slower_gives_no_order_with_real_corner_map():
 def test_late_braking_and_faster_gives_order_with_real_corner_map():
     c = real_map_engine(80)
     assert c.kind == "order"
-    assert c.text == "Melhor volta: freie 5 m mais tarde."
+    assert c.text == "Melhor: freou aqui, freie 5 m mais tarde."
 
 
 def test_order_request_rounds_down():
     _, eng = engine_with(PROOF)
     c = exit_now(eng, bp=295)  # 5 m gap -> 1.5 -> 1 m (never above 30%)
-    assert c.text == "Melhor volta: freie 1 m mais tarde."
+    assert c.text == "Melhor: freou aqui, freie 1 m mais tarde."
 
 
 def test_no_brake_onset_when_already_braking_at_window_start():
@@ -498,7 +498,7 @@ def test_symmetric_chicane_still_orders_with_proof():
         [runs_lap([(255, 265), (300, 380)], time_ms=89000 + i) for i in range(4)])
     c = eng.on_corner_exit(C1, runs_lap([(250, 260), (290, 380)], time_ms=91000), 10.0)
     assert c is not None and c.kind == "order"
-    assert c.text == "Melhor volta: freie 3 m mais tarde."
+    assert c.text == "Melhor: freou aqui, freie 3 m mais tarde."
 
 
 def test_nan_brake_inside_window_is_unknown():
@@ -535,7 +535,7 @@ def test_every_template_is_spoken_in_full():
         texts[c.text.split()[0]] = c.text
     assert texts["brake late"] == "Curva 1: freou 10 m tarde."
     assert texts["brake early"] == "Curva 1: freou 20 m cedo."
-    assert texts["order"] == "Melhor volta: freie 5 m mais tarde."
+    assert texts["order"] == "Melhor: freou aqui, freie 5 m mais tarde."
     assert {"Pneu", "Freio", "Combustível"} <= set(texts)
     for name, text in texts.items():
         sp = FakeSpeaker()

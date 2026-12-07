@@ -136,7 +136,7 @@ def test_replay_fixture_fast_no_crash(tmp_path):
     assert eng.stats["packets"] > 1000
     # first lap: silent about corners
     assert not [e for e in events if e["type"] == "callout" and e["corner"] is not None]
-    assert not [t for t in sp.spoken if t.startswith(("Curva", "Saída", "Melhor volta"))]
+    assert not [t for t in sp.spoken if t.startswith(("Curva", "Saída", "Melhor:"))]
     assert eng.snapshot()["track_id"] == 3
 
 
@@ -211,6 +211,15 @@ def test_flashback_clears_queue(tmp_path):
     start(eng, c)
     queue_something(eng, sp, c.t)
     eng.handle(c(), event_pkt("FLBK"))
+    assert eng.queue.queued is None
+
+
+def test_red_flag_clears_queue(tmp_path):
+    eng, sp = make_engineer(tmp_path)
+    c = Clock()
+    start(eng, c)
+    queue_something(eng, sp, c.t)
+    eng.handle(c(), event_pkt("RDFL"))
     assert eng.queue.queued is None
 
 
@@ -585,7 +594,7 @@ def test_state_warning_dropped_in_corner_is_spoken_after_it(tmp_path):
 
 def test_orders_off_gives_describe_where_an_order_would_be(tmp_path):
     for orders, kind, text in ((False, "describe", "Curva 1: freou 20 m cedo."),
-                               (True, "order", "Melhor volta: freie 5 m mais tarde.")):
+                               (True, "order", "Melhor: freou aqui, freie 5 m mais tarde.")):
         events = []
         eng, sp = make_engineer(tmp_path, publish=events.append, orders_enabled=orders)
         c = Clock()

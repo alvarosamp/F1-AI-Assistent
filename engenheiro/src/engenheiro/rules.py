@@ -241,7 +241,7 @@ class RuleEngine:
             self.last_block_reason = "orders disabled"
         if req is not None:
             self._last_order_lap[corner.number] = self._laps_closed
-            return Callout("order", f"Melhor volta: freie {req} m mais tarde.",
+            return Callout("order", f"Melhor: freou aqui, freie {req} m mais tarde.",
                            corner.number, PRIORITY_ORDER, now)
         return self._describe(corner, current_lap, best, cur_bp, ref_bp, now)
 
