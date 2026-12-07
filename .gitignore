@@ -8,3 +8,10 @@ __pycache__/
 .pytest_cache/
 outputs/race_week/
 data/cache/fastf1_http_cache.sqlite
+.superpowers/
+*.pyc
+*.egg-info/
+out/
+*.bin
+!engenheiro/tests/data/*.bin
+.venv/
