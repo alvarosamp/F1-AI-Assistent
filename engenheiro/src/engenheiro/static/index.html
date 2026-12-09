@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engenheiro F1 25</title>
+<style>
+:root{
+  --bg:#0a0a0f;--card:#12121a;--card2:#16161f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);
+  --fg:#f4f4f6;--dim:#9a9aa5;--faint:#6a6a76;
+  --accent:#e10600;--accent-dim:#8a0400;
+  --ok:#2ecc71;--bad:#e74c3c;--cur:#35c3ff;--best:#f5b301;--warn:#ff9f1a
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,sans-serif;font-feature-settings:'tnum' 1}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2e2e3a;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+header{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;padding:14px 22px;border-bottom:1px solid var(--line);
+  position:sticky;top:0;background:rgba(10,10,15,.85);backdrop-filter:blur(8px);z-index:10}
+header .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;letter-spacing:-.01em;margin-right:8px}
+header .brand .ico{font-size:22px;line-height:1}
+header .badge{display:inline-flex;align-items:center;gap:7px;background:var(--card2);border:1px solid var(--line);
+  border-radius:999px;padding:5px 12px 5px 9px;font-size:13px;font-weight:600}
+header .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 3px rgba(231,76,60,.15)}
+header .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(46,204,113,.18)}
+header .meta{color:var(--dim);font-size:13px;font-weight:500}
+header .meta b{color:var(--fg);font-weight:600}
+main{display:grid;gap:14px;padding:16px;grid-template-columns:repeat(12,1fr);max-width:1400px;margin:0 auto}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;min-width:0;
+  transition:border-color .15s}
+section:hover{border-color:var(--line2)}
+h2{margin:0 0 12px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:700;
+  display:flex;align-items:center;gap:6px}
+.w12{grid-column:span 12}.w8{grid-column:span 8}.w6{grid-column:span 6}.w4{grid-column:span 4}.w3{grid-column:span 3}
+@media(max-width:1000px){.w8,.w6,.w4,.w3{grid-column:span 12}}
+#say{font-size:clamp(26px,3.6vw,46px);font-weight:800;line-height:1.15;min-height:1.2em;letter-spacing:-.01em}
+#sayage{color:var(--faint);font-size:13px;margin-top:8px;font-weight:500}
+ul{list-style:none;margin:0;padding:0}
+li{padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+li:first-child{border-top:0}
+li.sup{color:var(--faint);font-style:italic}
+.tag{display:inline-block;font-size:11px;font-weight:700;border-radius:5px;padding:2px 7px;margin-right:7px;
+  background:rgba(255,255,255,.06);color:var(--dim);letter-spacing:.02em}
+.tag.spoken{background:rgba(46,204,113,.15);color:var(--ok)}
+.big{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:baseline}
+.pos{color:var(--bad)}.neg{color:var(--ok)}
+canvas{width:100%;height:340px;display:block;background:#0c0c13;border-radius:10px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{text-align:right;padding:6px 8px;border-top:1px solid var(--line)}
+th{color:var(--faint);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+td:first-child,th:first-child{text-align:left;font-weight:600}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}
+.gv{font-size:46px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.02em}
+.gl{color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:700;margin-bottom:4px}
+.bar{height:20px;background:#0c0c13;border-radius:6px;overflow:hidden;margin-top:4px;border:1px solid var(--line)}
+.bar>i{display:block;height:100%;width:0;transition:width .12s linear}
+#bt>i{background:linear-gradient(90deg,#1f9d4d,var(--ok))}
+#bb>i{background:linear-gradient(90deg,#a81f12,var(--accent))}
+#sumtxt{white-space:pre-wrap;font-size:15px;color:var(--dim);line-height:1.6}
+.pill{background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:7px 13px;font-size:13px;font-weight:600;color:var(--dim)}
+.pill.hot{border-color:var(--bad);color:var(--bad);background:rgba(231,76,60,.08)}
+.st{display:flex;flex-wrap:wrap;gap:8px 12px}
+.legend{font-size:12px;font-weight:600}
+.legend .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.statrow{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px;color:var(--dim)}
+.statrow b{color:var(--fg);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand"><span class="ico">🏎️</span>Engenheiro F1 25</span>
+  <span class="badge"><span class="dot" id="dot"></span><span id="conn">conectando...</span></span>
+  <span class="meta" id="track">Pista: -</span>
+  <span class="meta" id="sess">Sessão: -</span>
+</header>
+<main>
+  <section class="w8"><h2>🗣️ Última fala do engenheiro</h2><div id="say">-</div><div id="sayage"></div></section>
+  <section class="w4"><h2>📋 Últimas falas</h2><ul id="callouts"></ul></section>
+
+  <section class="w4">
+    <h2>🏁 Voltas</h2>
+    <div class="row"><div><div class="gl">volta atual</div><div class="big" id="curlap">-</div></div>
+    <div><div class="gl">última</div><div class="big" id="lastlap">-</div></div></div>
+    <div class="gl" style="margin-top:10px">última válida vs melhor</div>
+    <div style="font-size:22px;font-weight:800" id="delta">-</div>
+    <ul id="laps" style="margin-top:10px"></ul>
+  </section>
+  <section class="w8">
+    <h2>📈 Velocidade x distância
+      <span class="legend" style="margin-left:auto"><span class="sw" style="background:var(--cur)"></span>atual
+      &nbsp;&nbsp;<span class="sw" style="background:var(--best)"></span>melhor</span>
+    </h2>
+    <canvas id="chart" width="1000" height="340"></canvas>
+  </section>
+
+  <section class="w4">
+    <h2>⚡ Ao vivo</h2>
+    <div class="gauges">
+      <div><div class="gl">velocidade km/h</div><div class="gv" id="gspeed">-</div></div>
+      <div><div class="gl">marcha</div><div class="gv" id="ggear">-</div></div>
+      <div><div class="gl">acelerador</div><div class="bar" id="bt"><i></i></div></div>
+      <div><div class="gl">freio</div><div class="bar" id="bb"><i></i></div></div>
+    </div>
+  </section>
+  <section class="w4">
+    <h2>🧠 Curvas aprendidas</h2>
+    <table><thead><tr><th>Curva</th><th>Freada (m)</th><th>V mín (km/h)</th></tr></thead><tbody id="corners"></tbody></table>
+  </section>
+  <section class="w4">
+    <h2>📡 Status</h2>
+    <div class="statrow">
+      <div>Ordens: <b id="orders">-</b></div>
+      <div>Pacotes/s: <b id="pps">-</b></div>
+      <div>Erros: <b id="errs">-</b></div>
+      <div>Falas: <b id="nspoken">-</b></div>
+    </div>
+  </section>
+
+  <section class="w12">
+    <h2>🔧 Carro (freios, pneus, combustível)</h2>
+    <div class="st" id="car"></div>
+  </section>
+  <section class="w12"><h2>📝 Resumo do engenheiro (LLM)</h2><div id="sumtxt">aguardando 5 voltas válidas</div></section>
+</main>
+<script>
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+var S = { session: null, corners: [], laps: [], best: null, callouts: [], telemetry: null,
+          stats: {}, summary: null, cur: [], curLap: null, lastTel: 0, lastBeat: 0,
+          lastSpoken: null, lastId: 0, car: null, pps: null, prevPk: null, prevPkT: 0, connected: false };
+
+function fmt(ms) {
+  if (typeof ms !== "number" || ms <= 0) return "-";
+  var tot = Math.round(ms), m = Math.floor(tot / 60000), r = tot % 60000;
+  var sec = Math.floor(r / 1000), mil = r % 1000;
+  return m + ":" + (sec < 10 ? "0" : "") + sec + "." + ("00" + mil).slice(-3);
+}
+function txt(v) { return v === null || v === undefined ? "" : String(v); }
+function clock(w) {
+  if (!w) return "";
+  var d = new Date(wallMs(w)), p = function (n) { return (n < 10 ? "0" : "") + n; };
+  return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+
+/* ---- state updates ---- */
+function applyState(st) {
+  S.session = st.session; S.corners = st.corners || []; S.laps = st.laps || [];
+  S.best = st.best_lap; S.callouts = st.callouts || []; S.telemetry = st.telemetry;
+  S.stats = st.stats || {}; S.summary = st.summary;
+  S.lastSpoken = st.last_spoken; S.car = st.car; S.thr = st.thresholds; S.lastId = st.last_id || 0;
+  S.offset = st.server_time ? Date.now() - st.server_time * 1000 : 0;
+  if (S.telemetry) { S.lastTel = Date.now(); addPoint(S.telemetry); }
+  renderAll();
+}
+function wallMs(w) { return w * 1000 + (S.offset || 0); }
+
+function onEvent(ev) {
+  S.lastBeat = Date.now();
+  if (ev.type === "reset") { connect(); return; }
+  if (typeof ev.id === "number") {
+    if (ev.id <= S.lastId) return;  /* replayed after a reconnect */
+    S.lastId = ev.id;
+  }
+  switch (ev.type) {
+    case "reference": S.best = null; S.laps = []; S.corners = ev.corners || []; S.cur = []; break;
+    case "car": S.car = ev; break;
+    case "session": S.session = ev; break;
+    case "corners": S.corners = ev.corners || []; break;
+    case "lap":
+      S.laps.push(ev); if (S.laps.length > 20) S.laps.shift();
+      if (ev.valid && ev.speed && (!S.best || ev.time_ms < S.best.time_ms)) {
+        S.best = { lap_num: ev.lap_num, time_ms: ev.time_ms, speed: ev.speed, speed_dist: ev.speed_dist };
+      }
+      break;
+    case "callout": mergeCallout(ev); break;
+    case "summary": if (ev.text) S.summary = ev.text; break;
+    case "telemetry": S.telemetry = ev; S.lastTel = Date.now(); addPoint(ev); break;
+    case "stats": rate(ev); S.stats = ev; break;
+  }
+  renderAll();
+}
+function mergeCallout(ev) {
+  if (ev.spoken) {
+    for (var i = S.callouts.length - 1; i >= 0; i--) {
+      var c = S.callouts[i];
+      if (!c.spoken && !c.dropped && c.text === ev.text) { c.spoken = true; c.spoken_wall = ev.wall; S.lastSpoken = c; return; }
+    }
+  }
+  S.callouts.push(ev); if (S.callouts.length > 10) S.callouts.shift();
+  if (ev.spoken) S.lastSpoken = ev;
+}
+function rate(st) {
+  var now = Date.now();
+  if (S.prevPk !== null && now > S.prevPkT && typeof st.packets === "number") {
+    S.pps = Math.max(0, (st.packets - S.prevPk) / ((now - S.prevPkT) / 1000));
+  }
+  S.prevPk = typeof st.packets === "number" ? st.packets : null; S.prevPkT = now;
+}
+function addPoint(t) {
+  if (typeof t.lap_distance_m !== "number" || typeof t.speed_kph !== "number" || t.lap_distance_m < 0) return;
+  var last = S.cur.length ? S.cur[S.cur.length - 1] : null;
+  if (t.lap_num !== S.curLap || (last && t.lap_distance_m < last[0] - 50)) { S.cur = []; S.curLap = t.lap_num; }
+  S.cur.push([t.lap_distance_m, t.speed_kph]);
+  if (S.cur.length > 3000) S.cur.shift();
+}
+
+/* ---- rendering ---- */
+function renderAll() { renderStatic(); renderCar(); renderLive(); drawChart(); }
+
+function renderStatic() {
+  var s = S.session;
+  $("track").textContent = "Pista: " + (s && s.track_id !== undefined && s.track_id !== null ? s.track_id : "-") +
+    (s && s.track_length_m ? " (" + s.track_length_m + " m)" : "");
+  $("sess").textContent = "Sessão: " + (s ? (s.session_type + (s.paused ? " (pausado)" : "")) : "-");
+
+  var ul = $("callouts"); clear(ul);
+  S.callouts.slice().reverse().forEach(function (c) {
+    var li = el("li", c.spoken ? "" : "sup");
+    li.appendChild(el("span", c.spoken ? "tag spoken" : "tag", c.spoken ? "falou" : (c.dropped ? "descartada" : "suprimida")));
+    li.appendChild(el("span", "tag", clock(c.spoken_wall || c.wall)));
+    li.appendChild(document.createTextNode((c.corner ? "C" + c.corner + ": " : "") + txt(c.text)));
+    ul.appendChild(li);
+  });
+
+  var lu = $("laps"); clear(lu);
+  S.laps.slice().reverse().forEach(function (l) {
+    var li = el("li");
+    li.appendChild(el("span", "tag" + (l.valid ? " spoken" : ""), l.valid ? "válida" : "inválida"));
+    li.appendChild(document.createTextNode("V" + l.lap_num + "  " + fmt(l.time_ms)));
+    lu.appendChild(li);
+  });
+  var last = S.laps.length ? S.laps[S.laps.length - 1] : null;
+  $("lastlap").textContent = last ? fmt(last.time_ms) : "-";
+  var lastValid = null;
+  S.laps.forEach(function (l) { if (l.valid) lastValid = l; });
+  var d = $("delta");
+  if (lastValid && S.best) {
+    var diff = (lastValid.time_ms - S.best.time_ms) / 1000;
+    d.textContent = (diff > 0 ? "+" : "") + diff.toFixed(3) + " s";
+    d.className = diff > 0 ? "pos" : "neg";
+  } else { d.textContent = "-"; d.className = ""; }
+
+  var tb = $("corners"); clear(tb);
+  S.corners.forEach(function (c) {
+    var tr = el("tr");
+    tr.appendChild(el("td", "", "C" + c.number));
+    tr.appendChild(el("td", "", String(Math.round(c.brake_start_m))));
+    tr.appendChild(el("td", "", String(Math.round(c.min_speed_kph))));
+    tb.appendChild(tr);
+  });
+
+  $("orders").textContent = S.stats.orders_enabled === undefined ? "-" : (S.stats.orders_enabled ? "ON" : "OFF");
+  $("pps").textContent = S.pps === null ? "-" : S.pps.toFixed(0);
+  $("errs").textContent = S.stats.errors === undefined ? "-" : String(S.stats.errors);
+  $("nspoken").textContent = S.stats.spoken === undefined ? "-" : String(S.stats.spoken);
+  $("sumtxt").textContent = S.summary || "aguardando 5 voltas válidas";
+}
+
+var WHEELS_DEFAULT = ["RL", "RR", "FL", "FR"];
+function pill(box, label, val, unit, hot) {
+  var p = el("div", "pill" + (hot ? " hot" : ""), label + ": " + (val === null || val === undefined ? "-" : Math.round(val) + unit));
+  box.appendChild(p);
+}
+function renderCar() {
+  var box = $("car"); clear(box);
+  var c = S.car;
+  if (!c) { box.appendChild(el("div", "pill", "sem dados do carro")); return; }
+  var th = S.thr || {}, TYRE_MAX = th.tyre_max_c, BRAKE_MAX = th.brake_max_c, FUEL_WARN = th.fuel_warn_laps;
+  var POS = c.wheels || WHEELS_DEFAULT;
+  var f = typeof c.fuel_remaining_laps === "number" && c.fuel_remaining_laps >= 0 ? c.fuel_remaining_laps : null;
+  box.appendChild(el("div", "pill" + (f !== null && typeof FUEL_WARN === "number" && f < FUEL_WARN ? " hot" : ""),
+    "Combustível: " + (f === null ? "-" : f.toFixed(1) + " voltas")));
+  for (var i = 0; i < 4; i++) {
+    var w = c.tyre_wear && c.tyre_wear[i], ts = c.tyre_surface && c.tyre_surface[i], bt = c.brake_temps && c.brake_temps[i];
+    pill(box, "Pneu " + POS[i] + " desgaste", w, "%", false);
+    pill(box, "Pneu " + POS[i] + " temp", ts, "°C", typeof ts === "number" && typeof TYRE_MAX === "number" && ts > TYRE_MAX);
+    pill(box, "Freio " + POS[i], bt, "°C", typeof bt === "number" && typeof BRAKE_MAX === "number" && bt > BRAKE_MAX);
+  }
+}
+function renderLive() {
+  var t = S.telemetry, ok = Date.now() - S.lastTel < 3000 && S.lastTel > 0;
+  $("gspeed").textContent = ok && t && t.speed_kph !== null ? String(Math.round(t.speed_kph)) : "sem dados";
+  $("gspeed").style.fontSize = ok ? "" : "28px";
+  $("ggear").textContent = ok && t ? (t.gear === 0 ? "N" : t.gear === -1 ? "R" : String(t.gear)) : "-";
+  $("bt").firstChild.style.width = ok && t ? Math.round(100 * (t.throttle || 0)) + "%" : "0";
+  $("bb").firstChild.style.width = ok && t ? Math.round(100 * (t.brake || 0)) + "%" : "0";
+  $("curlap").textContent = ok && t && t.lap_num ? "V" + t.lap_num : "-";
+  var now = Date.now(), conn = S.connected && (now - S.lastBeat < 25000);
+  $("dot").className = "dot" + (conn ? " on" : "");
+  $("conn").textContent = !conn ? "desconectado" : (ok ? "ao vivo" : "sem dados");
+
+  var sp = S.lastSpoken;
+  $("say").textContent = sp ? txt(sp.text) : "-";
+  var age = "";
+  if (sp && (sp.spoken_wall || sp.wall)) {
+    var secs = Math.max(0, Math.round((now - wallMs(sp.spoken_wall || sp.wall)) / 1000));
+    age = "há " + secs + " s";
+  }
+  $("sayage").textContent = age;
+}
+
+function drawChart() {
+  var cv = $("chart"), r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  var w = Math.max(300, Math.round(r.width * dpr)), h = Math.max(150, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  var g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
+  var L = 46 * dpr, R = 10 * dpr, T = 10 * dpr, B = 24 * dpr;
+  var maxD = (S.session && S.session.track_length_m) || 0, maxV = 100;
+  var bestPts = [];
+  if (S.best && S.best.speed && S.best.speed_dist) {
+    for (var i = 0; i < S.best.speed.length; i++) bestPts.push([S.best.speed_dist[i], S.best.speed[i]]);
+  }
+  bestPts.forEach(function (p) { maxD = Math.max(maxD, p[0]); maxV = Math.max(maxV, p[1]); });
+  S.cur.forEach(function (p) { maxD = Math.max(maxD, p[0]); maxV = Math.max(maxV, p[1]); });
+  if (maxD <= 0) maxD = 1000;
+  maxV = Math.ceil(maxV / 50) * 50;
+  var X = function (d) { return L + (w - L - R) * d / maxD; };
+  var Y = function (v) { return T + (h - T - B) * (1 - v / maxV); };
+  g.font = (12 * dpr) + "px system-ui"; g.fillStyle = "#6a6a76"; g.strokeStyle = "rgba(255,255,255,.06)"; g.lineWidth = 1;
+  for (var v = 0; v <= maxV; v += 50) {
+    g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - R, Y(v)); g.stroke();
+    g.fillText(String(v), 6 * dpr, Y(v) + 4 * dpr);
+  }
+  S.corners.forEach(function (c) {
+    var x = X(c.apex_m !== undefined ? c.apex_m : c.brake_start_m);
+    g.strokeStyle = "rgba(255,255,255,.12)"; g.setLineDash([4 * dpr, 4 * dpr]);
+    g.beginPath(); g.moveTo(X(c.brake_start_m), T); g.lineTo(X(c.brake_start_m), h - B); g.stroke();
+    g.setLineDash([]); g.fillStyle = "#6a6a76"; g.fillText("C" + c.number, x - 8 * dpr, h - 8 * dpr);
+  });
+  function line(pts, color, width) {
+    if (!pts.length) return;
+    g.strokeStyle = color; g.lineWidth = width * dpr; g.beginPath();
+    pts.forEach(function (p, i) { if (i) g.lineTo(X(p[0]), Y(p[1])); else g.moveTo(X(p[0]), Y(p[1])); });
+    g.stroke();
+  }
+  line(bestPts, "#f5b301", 2);
+  line(S.cur, "#35c3ff", 2.5);
+}
+
+/* ---- connection ---- */
+var es = null, timer = null, backoff = 1000;
+function loadState() {
+  return fetch("/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (st) {
+    S.connected = true; S.lastBeat = Date.now(); applyState(st); return st;
+  });
+}
+function closeES() { if (es) { es.close(); es = null; } }
+function schedule() {
+  S.connected = false;
+  if (timer) return;
+  timer = setTimeout(function () { timer = null; connect(); }, backoff);
+  backoff = Math.min(backoff * 2, 10000);
+}
+function connect() {
+  closeES();
+  if (timer) { clearTimeout(timer); timer = null; }
+  loadState().then(function (st) {
+    backoff = 1000;
+    var e = new EventSource("/events?since=" + st.last_id);
+    es = e;
+    e.onopen = function () { S.connected = true; S.lastBeat = Date.now(); };
+    e.onmessage = function (m) { try { S.connected = true; onEvent(JSON.parse(m.data)); } catch (x) {} };
+    e.addEventListener("hb", function () { S.connected = true; S.lastBeat = Date.now(); });
+    e.onerror = function () { S.connected = false; if (e.readyState === 2) { closeES(); schedule(); } };
+  }).catch(schedule);
+}
+function startPolling() {
+  var tick = function () { loadState().catch(function () { S.connected = false; }); };
+  tick(); setInterval(tick, 2000);
+}
+if (typeof EventSource === "function") connect(); else startPolling();
+setInterval(renderLive, 500);
+window.addEventListener("resize", drawChart);
+</script>
+</body>
+</html>
